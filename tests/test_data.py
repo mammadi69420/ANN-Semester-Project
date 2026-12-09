@@ -51,7 +51,7 @@ def test_pneumonia_smoke_batch_shape():
 
     assert images.shape == (16, 1, 64, 64), f"Expected (16, 1, 64, 64), got {images.shape}"
     assert images.dtype == torch.float32, f"Expected float32, got {images.dtype}"
-    assert targets.dim() == 1 or targets.shape == (16,), f"Expected 1D targets, got {targets.shape}"
+    assert targets.shape in [(16,), (16, 1)], f"Expected (16,) or (16, 1) targets, got {targets.shape}"
     assert meta["in_channels"] == 1
     assert meta["num_classes"] == 2
     assert len(meta["class_weights"]) == 2

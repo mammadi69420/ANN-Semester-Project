@@ -126,8 +126,9 @@ class TemperatureScaler(nn.Module):
         self.temperature = nn.Parameter(torch.ones(1) * 1.5)
 
     def forward(self, logits: torch.Tensor) -> torch.Tensor:
-        """Scales logits by temperature: logits / T."""
-        return logits / self.temperature
+        """Scales logits by strictly positive temperature: logits / T."""
+        temp = torch.clamp(self.temperature, min=1e-3)
+        return logits / temp
 
     def fit(self, val_logits: torch.Tensor, val_labels: torch.Tensor, max_iter: int = 50) -> float:
         """
@@ -138,6 +139,9 @@ class TemperatureScaler(nn.Module):
 
         val_logits = val_logits.detach()
         val_labels = val_labels.detach()
+        if val_labels.dim() > 1:
+            val_labels = val_labels.squeeze(-1)
+        val_labels = val_labels.long()
 
         def eval_loss():
             optimizer.zero_grad()
@@ -147,6 +151,8 @@ class TemperatureScaler(nn.Module):
             return loss
 
         optimizer.step(eval_loss)
+        with torch.no_grad():
+            self.temperature.clamp_(min=1e-3)
         optimal_t = float(self.temperature.item())
         print(f"[Temperature Scaling] Optimal Temperature T: {optimal_t:.4f}")
         return optimal_t
@@ -196,7 +202,9 @@ def plot_reliability_diagram(
         ax[1].grid(True, linestyle="--", alpha=0.5)
 
     plt.tight_layout()
-    os.makedirs(os.path.dirname(save_path), exist_ok=True)
+    save_dir = os.path.dirname(save_path)
+    if save_dir:
+        os.makedirs(save_dir, exist_ok=True)
     plt.savefig(save_path, bbox_inches="tight", dpi=150)
     plt.close()
     print(f"[Calibration] Reliability diagram saved to {save_path}")
@@ -241,7 +249,9 @@ def plot_sensitivity_specificity_tradeoff(
     plt.legend(loc="best")
     plt.grid(True, linestyle="--", alpha=0.5)
 
-    os.makedirs(os.path.dirname(save_path), exist_ok=True)
+    save_dir = os.path.dirname(save_path)
+    if save_dir:
+        os.makedirs(save_dir, exist_ok=True)
     plt.savefig(save_path, bbox_inches="tight", dpi=150)
     plt.close()
     print(f"[Calibration] Sensitivity-specificity curve saved to {save_path}")

@@ -25,7 +25,7 @@ $$\mathbf{x}_l = H_l([\mathbf{x}_0, \mathbf{x}_1, \dots, \mathbf{x}_{l-1}])$$
 |---|---|---|---|
 | **Mohammad Abdul Rehman** | Team & Paper Lead | `src/models/dense_layer.py`<br/>`src/models/dense_block.py`<br/>`src/models/densenet.py`<br/>`src/utils/param_count.py`<br/>`src/utils/shape_checks.py`<br/>`experiments/reproduce_cifar.py` | 1. Growth rate $k \in \{8, 12, 24\}$<br/>2. Bottleneck on/off (DenseNet vs DenseNet-B) |
 | **Muhammad Wajahat** | Data & Pipeline Lead | `src/data/cifar.py`<br/>`src/data/pneumonia.py`<br/>`src/models/transition.py`<br/>`src/eval/metrics.py` | 1. Compression $\theta \in \{0.5, 1.0\}$<br/>2. Input resolution ($28 \times 28, 64 \times 64, 128 \times 128$) |
-| **Aiman Aslam** | Experiments Lead | `src/train/engine.py`<br/>`src/train/sanity.py`<br/>`src/train/lr_range_test.py`<br/>`src/models/resnet_cifar.py`<br/>`src/models/simple_cnn.py`<br/>`src/models/pretrained.py`<br/>`src/eval/calibration.py`<br/>`src/eval/error_analysis.py`<br/>`app/gradio_demo.py` | 1. Dropout $p \in \{0.0, 0.2\}$<br/>2. High-sensitivity clinical threshold calibration |
+| **Aiman Aslam** | Experiments Lead | `src/train/engine.py`<br/>`src/train/sanity.py`<br/>`src/train/lr_range_test.py`<br/>`src/models/resnet_cifar.py`<br/>`src/models/simple_cnn.py`<br/>`src/models/pretrained.py`<br/>`src/eval/calibration.py`<br/>`src/eval/error_analysis.py`<br/>`src/eval/internals.py`<br/>`app/gradio_demo.py` | 1. Dropout $p \in \{0.0, 0.2\}$<br/>2. High-sensitivity clinical threshold calibration |
 
 ---
 
@@ -71,7 +71,8 @@ ANN-SEM-Project/
 │   ├── eval/
 │   │   ├── metrics.py             # Accuracy, ROC-AUC, Sensitivity, Specificity, F1, Confusion Matrix
 │   │   ├── calibration.py         # Threshold calibration (>=95% sens), ECE, Temperature Scaling
-│   │   └── error_analysis.py      # Diagnostic misclassification grids & per-class error
+│   │   ├── error_analysis.py      # Diagnostic misclassification grids & per-class error
+│   │   └── internals.py           # Shared Figure 5 feature-reuse heatmap & Grad-CAM helpers
 │   └── utils/
 │       ├── param_count.py         # Analytical hand proofs vs sum(p.numel())
 │       ├── shape_checks.py        # Tensor shape assertion engine
@@ -85,10 +86,12 @@ ANN-SEM-Project/
 ├── notebooks/
 │   └── CS320_P03_DenseNet.ipynb   # Top-to-bottom Colab notebook (Sections 0-10)
 ├── docs/
-│   ├── architecture_onepager.md   # 1-page reference diagram, formulas, 3 self-check questions
-│   ├── report_draft.md            # 6-page project report template
-│   ├── bug_diary.md               # Real debugging log (academic integrity compliant)
-│   └── viva_prep.md               # Viva preparation walkthrough & 15 examination questions
+│   ├── architecture_onepager.md       # Detailed reference diagram, formulas, 3 self-check questions
+│   ├── architecture_onepager_1page.md # Strict 1-page printable architecture summary + PDF
+│   ├── report_draft.md                # 5–6 page project report template (populate via scripts/populate_report.py)
+│   ├── presentation_slides.md         # 10-min talk + 5-min live demo script
+│   ├── bug_diary.md                   # Real debugging log (academic integrity compliant)
+│   └── viva_prep.md                   # Viva preparation walkthrough & 15 examination questions
 ├── tests/
 │   ├── test_models.py             # Unit tests for all model forward passes and shapes
 │   ├── test_param_count.py        # Parameter count verification tests
@@ -105,7 +108,7 @@ ANN-SEM-Project/
 ### Option A: Local Setup (CPU Smoke Testing)
 ```bash
 # Clone the repository
-git clone https://github.com/YourTeam/ANN-SEM-Project.git
+git clone https://github.com/wajahat2005/ANN-SEM-Project.git
 cd ANN-SEM-Project
 
 # Create virtual environment and install dependencies
@@ -132,10 +135,9 @@ Open [notebooks/CS320_P03_DenseNet.ipynb](file:///notebooks/CS320_P03_DenseNet.i
 # Smoke test (local CPU, 2 epochs, 128 samples)
 python -m experiments.reproduce_cifar --model densenet40 --smoke
 
-# Full reproduction on Google Colab (300 epochs, AMP enabled)
-python -m experiments.reproduce_cifar --model densenet40 --epochs 300 --device cuda
-python -m experiments.reproduce_cifar --model densenet_bc_100 --epochs 300 --device cuda
-python -m experiments.reproduce_cifar --model resnet56 --epochs 300 --device cuda
+# Full reproduction on Google Colab (100 or 300 epochs, AMP enabled)
+python -m experiments.reproduce_cifar --model all --epochs 100
+python -m experiments.reproduce_cifar --model densenet40 --epochs 300
 ```
 
 ### 2. MedMNIST PneumoniaMNIST Medical Transfer
@@ -143,10 +145,8 @@ python -m experiments.reproduce_cifar --model resnet56 --epochs 300 --device cud
 # Smoke test (local CPU)
 python -m experiments.run_pneumonia --model custom_densenet --smoke
 
-# Full benchmark on Colab (40 epochs)
-python -m experiments.run_pneumonia --model simple_cnn --epochs 40 --device cuda
-python -m experiments.run_pneumonia --model custom_densenet --epochs 40 --device cuda
-python -m experiments.run_pneumonia --model pretrained_densenet121 --epochs 40 --device cuda
+# Full benchmark on Colab (30 epochs)
+python -m experiments.run_pneumonia --model all --size 64 --epochs 30
 ```
 
 ### 3. Systematic Ablation Suite (OFAT)
@@ -155,7 +155,7 @@ python -m experiments.run_pneumonia --model pretrained_densenet121 --epochs 40 -
 python -m experiments.run_ablations --factor growth_rate --smoke
 
 # Run full ablation suite on Colab (writes results/ablations.csv & factor plots)
-python -m experiments.run_ablations --all --epochs 20 --device cuda
+python -m experiments.run_ablations --factor all --epochs 20
 ```
 
 ### 4. Interactive Gradio Demo

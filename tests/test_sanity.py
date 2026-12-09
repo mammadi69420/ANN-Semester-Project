@@ -61,7 +61,10 @@ def test_overfit_single_batch_smoke():
     inputs = torch.randn(8, 3, 32, 32)
     targets = torch.randint(0, 10, (8,))
 
+    before = {k: v.clone() for k, v in model.state_dict().items()}
     initial_loss, final_loss, passed = overfit_single_batch(
         model, inputs, targets, num_steps=60, lr=0.05, target_loss=0.25
     )
     assert passed, f"Overfit test failed: final loss {final_loss:.4f} did not reach target."
+    for k, v in model.state_dict().items():
+        assert torch.allclose(before[k], v), f"overfit_single_batch mutated weight {k} instead of restoring."

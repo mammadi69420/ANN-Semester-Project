@@ -101,6 +101,11 @@ def run_lr_range_test(
     model.load_state_dict(original_state)
     model.to(device)
 
+    if len(losses) < 2:
+        suggested_lr = float(lrs[0]) if lrs else float(min_lr)
+        print(f"[LR Range Test] Insufficient non-divergent steps ({len(losses)}); defaulting suggested LR to {suggested_lr:.4e}")
+        return lrs, losses, suggested_lr
+
     # Suggest learning rate: point of steepest negative gradient
     # Exclude boundary regions (first 10% and last 10%) to prevent numerical boundary artifacts
     gradients = np.gradient(losses)
@@ -129,7 +134,9 @@ def run_lr_range_test(
     plt.legend()
     plt.grid(True, which="both", linestyle="--", alpha=0.5)
 
-    os.makedirs(os.path.dirname(save_path), exist_ok=True)
+    save_dir = os.path.dirname(save_path)
+    if save_dir:
+        os.makedirs(save_dir, exist_ok=True)
     plt.savefig(save_path, bbox_inches="tight", dpi=150)
     plt.close()
     print(f"[LR Range Test] Plot saved to {save_path}")

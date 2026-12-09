@@ -18,18 +18,20 @@ Evaluation Protocol:
 """
 
 import os
+import csv
 import argparse
 import time
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.optim as optim
+import matplotlib.pyplot as plt
 
 from src.models.simple_cnn import SimpleCNN
 from src.models.densenet import DenseNet
 from src.models.pretrained import get_pretrained_densenet121
 from src.data.pneumonia import get_pneumonia_dataloaders
-from src.train.engine import train_model, set_seed, get_device, evaluate
+from src.train.engine import train_model, set_seed, get_device, evaluate, load_checkpoint
 from src.eval.metrics import compute_classification_metrics, plot_confusion_matrix
 from src.eval.calibration import (
     calibrate_threshold_for_sensitivity,
@@ -41,6 +43,10 @@ from src.eval.calibration import (
 from src.eval.error_analysis import (
     analyze_misclassifications,
     plot_misclassified_grid,
+)
+from src.eval.internals import (
+    generate_feature_reuse_heatmap,
+    compute_gradcam,
 )
 
 
@@ -65,7 +71,7 @@ def parse_args():
     return parser.parse_args()
 
 
-def get_model(model_name: str, in_channels: int = 1, num_classes: int = 2) -> nn.Module:
+def get_model(model_name: str, in_channels: int = 1, num_classes: int = 2, size: int = 64) -> nn.Module:
     if model_name == "simple_cnn":
         return SimpleCNN(in_channels=in_channels, num_classes=num_classes)
     elif model_name == "custom_densenet":
@@ -85,7 +91,7 @@ def get_model(model_name: str, in_channels: int = 1, num_classes: int = 2) -> nn
             num_classes=num_classes,
             in_channels=in_channels,
             pretrained=True,
-            resize_to_224=False,
+            resize_to_224=(size < 32),
         )
     else:
         raise ValueError(f"Unknown model name: {model_name}")
@@ -98,7 +104,7 @@ def run_single_model(model_name: str, args, train_loader, val_loader, test_loade
 
     epochs = 2 if args.smoke else args.epochs
 
-    model = get_model(model_name, in_channels=1, num_classes=2).to(device)
+    model = get_model(model_name, in_channels=1, num_classes=2, size=args.size).to(device)
     params = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f"[{model_name}] Parameters: {params:,}")
 
@@ -128,53 +134,76 @@ def run_single_model(model_name: str, args, train_loader, val_loader, test_loade
         primary_metric="auc",
     )
 
+    best_ckpt = os.path.join(args.checkpoint_dir, f"{exp_name}_best_val.pt")
+    if os.path.exists(best_ckpt):
+        load_checkpoint(best_ckpt, trained_model, device=device)
+
     # -------------------------------------------------------------
-    # Clinical Calibration: Pick Threshold on Validation, Test on Test
+    # Clinical Calibration: Temperature Scaling + Sensitivity Threshold
     # -------------------------------------------------------------
-    print("\n--- Clinical Sensitivity Calibration ---")
-    # Gather validation probabilities
+    print("\n--- Clinical Sensitivity & Probability Calibration ---")
     trained_model.eval()
-    val_probs = []
+    val_logits_list = []
     val_targets = []
     with torch.no_grad():
         for x, y in val_loader:
             x = x.to(device)
-            p = torch.softmax(trained_model(x), dim=1)[:, 1]
-            val_probs.extend(p.cpu().numpy().tolist())
-            val_targets.extend(y.squeeze().numpy().tolist())
+            val_logits_list.append(trained_model(x).cpu())
+            val_targets.extend(y.squeeze(-1).numpy().tolist() if y.dim() > 1 else y.numpy().tolist())
 
-    val_probs = np.array(val_probs)
-    val_targets = np.array(val_targets)
+    val_logits = torch.cat(val_logits_list, dim=0)
+    val_targets_t = torch.tensor(val_targets, dtype=torch.long)
+    val_targets_np = np.array(val_targets)
 
-    # Calibrate threshold for >= 95% sensitivity
+    # Fit post-hoc temperature scaler on validation logits
+    temp_scaler = TemperatureScaler()
+    optimal_temp = temp_scaler.fit(val_logits, val_targets_t)
+
+    val_probs = torch.softmax(val_logits, dim=1)[:, 1].numpy()
+    with torch.no_grad():
+        val_probs_cal = torch.softmax(temp_scaler(val_logits), dim=1)[:, 1].numpy()
+
+    # Calibrate decision threshold for >= 95% sensitivity on validation set
     chosen_thresh, val_sens, val_spec = calibrate_threshold_for_sensitivity(
-        val_targets=val_targets,
-        val_probs=val_probs,
+        val_targets=val_targets_np,
+        val_probs=val_probs_cal,
         target_sensitivity=0.95,
     )
 
-    # Evaluate on Unseen Test Split using calibrated threshold
-    test_probs = []
+    # Evaluate on Unseen Test Split
+    test_logits_list = []
     test_targets = []
+    sample_x = None
     with torch.no_grad():
         for x, y in test_loader:
+            if sample_x is None and len(x) > 0:
+                # Prefer a positive pneumonia sample if available in first batch
+                y_flat = y.squeeze(-1) if y.dim() > 1 else y
+                pos_idx = (y_flat == 1).nonzero(as_tuple=True)[0]
+                idx0 = int(pos_idx[0].item()) if len(pos_idx) > 0 else 0
+                sample_x = x[idx0 : idx0 + 1].clone()
             x = x.to(device)
-            p = torch.softmax(trained_model(x), dim=1)[:, 1]
-            test_probs.extend(p.cpu().numpy().tolist())
-            test_targets.extend(y.squeeze().numpy().tolist())
+            test_logits_list.append(trained_model(x).cpu())
+            test_targets.extend(y.squeeze(-1).numpy().tolist() if y.dim() > 1 else y.numpy().tolist())
 
-    test_probs = np.array(test_probs)
-    test_targets = np.array(test_targets)
+    test_logits = torch.cat(test_logits_list, dim=0)
+    test_targets_np = np.array(test_targets)
+    test_probs = torch.softmax(test_logits, dim=1)[:, 1].numpy()
+    with torch.no_grad():
+        test_probs_cal = torch.softmax(temp_scaler(test_logits), dim=1)[:, 1].numpy()
+
+    ece_uncal, _, _, _ = compute_ece(test_probs, test_targets_np)
+    ece_cal, _, _, _ = compute_ece(test_probs_cal, test_targets_np)
 
     test_metrics_cal = compute_classification_metrics(
-        y_true=test_targets,
-        y_pred_probs=test_probs,
+        y_true=test_targets_np,
+        y_pred_probs=test_probs_cal,
         threshold=chosen_thresh,
         is_binary=True,
     )
 
     test_metrics_default = compute_classification_metrics(
-        y_true=test_targets,
+        y_true=test_targets_np,
         y_pred_probs=test_probs,
         threshold=0.5,
         is_binary=True,
@@ -182,29 +211,70 @@ def run_single_model(model_name: str, args, train_loader, val_loader, test_loade
 
     print(f"\n[{model_name}] Final Test Metrics:")
     print(f"  - Primary Metric (ROC-AUC): {test_metrics_cal['auc']:.4f}")
+    print(f"  - Calibration ECE: {ece_uncal*100:.2f}% (uncal) -> {ece_cal*100:.2f}% (T={optimal_temp:.3f})")
     print(f"  - At Default Threshold (0.50): Sensitivity={test_metrics_default['sensitivity']*100:.1f}%, Specificity={test_metrics_default['specificity']*100:.1f}%")
     print(f"  - At Calibrated Threshold ({chosen_thresh:.2f}): Sensitivity={test_metrics_cal['sensitivity']*100:.1f}%, Specificity={test_metrics_cal['specificity']*100:.1f}%")
 
     # Generate Calibration Figures
     cal_fig_path = os.path.join(args.results_dir, f"{exp_name}_reliability.png")
-    plot_reliability_diagram(test_probs, None, test_targets, save_path=cal_fig_path)
+    plot_reliability_diagram(test_probs, test_probs_cal, test_targets_np, save_path=cal_fig_path)
 
     tradeoff_path = os.path.join(args.results_dir, f"{exp_name}_tradeoff.png")
-    plot_sensitivity_specificity_tradeoff(test_targets, test_probs, chosen_thresh, save_path=tradeoff_path)
+    plot_sensitivity_specificity_tradeoff(test_targets_np, test_probs_cal, chosen_thresh, save_path=tradeoff_path)
 
     # Confusion matrix
     cm_path = os.path.join(args.results_dir, f"{exp_name}_cm.png")
-    preds = (test_probs >= chosen_thresh).astype(int)
-    plot_confusion_matrix(test_targets, preds, class_names=["Normal", "Pneumonia"], save_path=cm_path)
+    preds = (test_probs_cal >= chosen_thresh).astype(int)
+    plot_confusion_matrix(test_targets_np, preds, class_names=["Normal", "Pneumonia"], save_path=cm_path)
+
+    # Error analysis: misclassified grid + per-class breakdown
+    misclass = analyze_misclassifications(
+        trained_model,
+        test_loader,
+        device,
+        class_names=["Normal", "Pneumonia"],
+        max_samples=16,
+        threshold=chosen_thresh,
+    )
+    print(f"  - Per-class accuracy: {misclass['per_class_acc']}")
+    plot_misclassified_grid(
+        misclass,
+        class_names=["Normal", "Pneumonia"],
+        mean=[metadata["mean"]],
+        std=[metadata["std"]],
+        save_path=os.path.join(args.results_dir, f"{exp_name}_misclassified.png"),
+    )
+
+    # Stage 5 Model Internals Screenshot (Grad-CAM + Feature-Reuse Heatmap)
+    if sample_x is not None:
+        try:
+            compute_gradcam(
+                trained_model,
+                sample_x.to(device),
+                target_class=1,
+                save_path=os.path.join(args.results_dir, f"{exp_name}_gradcam.png"),
+            )
+        except Exception as e:
+            print(f"[Grad-CAM] Warning: Could not generate Grad-CAM ({e})")
+    if model_name == "custom_densenet":
+        generate_feature_reuse_heatmap(
+            trained_model,
+            block_idx=1,
+            save_path=os.path.join(args.results_dir, f"{exp_name}_feature_reuse.png"),
+        )
 
     return {
         "model": model_name,
         "params": params,
-        "auc": test_metrics_cal["auc"],
-        "calibrated_threshold": chosen_thresh,
-        "sensitivity": test_metrics_cal["sensitivity"],
-        "specificity": test_metrics_cal["specificity"],
-        "accuracy": test_metrics_cal["accuracy"],
+        "epochs": epochs,
+        "auc": round(test_metrics_cal["auc"], 4),
+        "calibrated_threshold": round(chosen_thresh, 4),
+        "sensitivity": round(test_metrics_cal["sensitivity"], 4),
+        "specificity": round(test_metrics_cal["specificity"], 4),
+        "accuracy": round(test_metrics_cal["accuracy"], 4),
+        "ece_uncal": round(ece_uncal, 4),
+        "ece_cal": round(ece_cal, 4),
+        "temperature": round(optimal_temp, 4),
     }
 
 
@@ -226,14 +296,59 @@ def main():
         res = run_single_model(m, args, train_loader, val_loader, test_loader, meta, device)
         results.append(res)
 
-    print("\n" + "=" * 80)
+    print("\n" + "=" * 92)
     print("PNEUMONIAMNIST BENCHMARK SUMMARY TABLE")
-    print("=" * 80)
-    print(f"{'Model':<24} | {'Params':<10} | {'AUC':<8} | {'Sens (>=95%)':<14} | {'Spec':<8} | {'Thresh':<8}")
-    print("-" * 80)
+    print("=" * 92)
+    print(f"{'Model':<24} | {'Params':<10} | {'AUC':<8} | {'Sens (>=95%)':<14} | {'Spec':<8} | {'Thresh':<8} | {'ECE Cal':<8}")
+    print("-" * 92)
     for r in results:
-        print(f"{r['model']:<24} | {r['params']:<10,d} | {r['auc']:<8.4f} | {r['sensitivity']*100:<14.1f}% | {r['specificity']*100:<8.1f}% | {r['calibrated_threshold']:<8.3f}")
-    print("=" * 80)
+        print(
+            f"{r['model']:<24} | {r['params']:<10,d} | {r['auc']:<8.4f} | "
+            f"{r['sensitivity']*100:<13.1f}% | {r['specificity']*100:<7.1f}% | "
+            f"{r['calibrated_threshold']:<8.3f} | {r['ece_cal']*100:<7.2f}%"
+        )
+    print("=" * 92)
+
+    os.makedirs(args.results_dir, exist_ok=True)
+    summary_csv = os.path.join(args.results_dir, "pneumonia_summary.csv")
+    fieldnames = [
+        "model", "params", "epochs", "auc", "calibrated_threshold",
+        "sensitivity", "specificity", "accuracy", "ece_uncal", "ece_cal", "temperature",
+    ]
+    merged_results = results
+    if args.model != "all" and os.path.exists(summary_csv):
+        try:
+            with open(summary_csv, "r", newline="") as f:
+                existing = {row["model"]: row for row in csv.DictReader(f)}
+            for row in results:
+                existing[row["model"]] = row
+            merged_results = list(existing.values())
+        except Exception:
+            merged_results = results
+
+    with open(summary_csv, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(merged_results)
+    print(f"[Pneumonia] Summary table saved to {summary_csv}")
+
+    if len(merged_results) > 1:
+        fig, ax = plt.subplots(figsize=(7.5, 4.5))
+        names = [r["model"] for r in merged_results]
+        aucs = [float(r["auc"]) for r in merged_results]
+        bars = ax.bar(names, aucs, color=["#718096", "#2b6cb0", "#2f855a"][: len(names)], edgecolor="black")
+        ax.set_ylabel("Test ROC-AUC")
+        ax.set_ylim(0.0, 1.05)
+        ax.set_title(f"PneumoniaMNIST ({args.size}x{args.size}) Benchmark Comparison")
+        ax.grid(axis="y", linestyle="--", alpha=0.4)
+        for bar in bars:
+            h = bar.get_height()
+            ax.text(bar.get_x() + bar.get_width() / 2, h + 0.015, f"{h:.4f}", ha="center", va="bottom", fontsize=9)
+        fig.tight_layout()
+        comp_path = os.path.join(args.results_dir, "pneumonia_comparison.png")
+        fig.savefig(comp_path, dpi=150)
+        plt.close(fig)
+        print(f"[Pneumonia] Comparison plot saved to {comp_path}")
 
 
 if __name__ == "__main__":

@@ -1,58 +1,52 @@
 # DenseNet (CVPR 2017) — 1-Page Architecture Reference
-**Course:** CS-320: Artificial Neural Networks & Deep Learning · Fall 2026 · NUST NBC  
+**Course:** CS-320 Artificial Neural Networks & Deep Learning · Fall 2026 · NBC, NUST  
 **Paper:** *Densely Connected Convolutional Networks* (Huang, Liu, van der Maaten, Weinberger)  
 **Team P03:** Mohammad Abdul Rehman (Lead) · Muhammad Wajahat (Data) · Aiman Aslam (Experiments)
 
 ---
 
-### 1. Key Architectural Idea & Core Equations
-Standard ResNet adds transformations to identity skip connections: $\mathbf{x}_l = H_l(\mathbf{x}_{l-1}) + \mathbf{x}_{l-1}$, which superimposes representations and can dilute early features. **DenseNet replaces summation with channel-wise concatenation**:
-$$\mathbf{x}_l = H_l([\mathbf{x}_0, \mathbf{x}_1, \dots, \mathbf{x}_{l-1}])$$
-where each composite layer $H_l = \text{BN} \rightarrow \text{ReLU} \rightarrow 3\times 3\text{ Conv}$ outputs a narrow set of $k$ channels (**Growth Rate**).  
-Input channels to layer $l$ within a dense block: $C_{\text{in}}(l) = k_0 + (l - 1) \times k$.
+### 1. Key Idea & Core Equations
+ResNet adds skip features ($\mathbf{x}_l = H_l(\mathbf{x}_{l-1}) + \mathbf{x}_{l-1}$), which superimposes representations. **DenseNet replaces summation with channel-wise concatenation** so every layer directly reuses all earlier feature maps:
+$$\mathbf{x}_l = H_l([\mathbf{x}_0, \mathbf{x}_1, \dots, \mathbf{x}_{l-1}]), \qquad C_{\text{in}}(l) = k_0 + (l - 1)k$$
+Each pre-activation layer $H_l = \text{BN} \to \text{ReLU} \to 3\times 3\text{ Conv}$ outputs $k$ new channels (**growth rate**).
 
 ---
 
-### 2. DenseNet-40 ($k=12$) Tensor Flow & Layer-by-Layer Dimensions
-| Stage / Layer | Layer Specification ($H_l$) | Input Dim $(C \times H \times W)$ | Output Dim $(C \times H \times W)$ | Parameters |
-| :--- | :--- | :--- | :--- | :--- |
-| **Stem Conv** | $3 \times 3$ Conv, stride 1, padding 1 | $3 \times 32 \times 32$ | $16 \times 32 \times 32$ | $3 \times 16 \times 9 = 432$ |
-| **Dense Block 1** | 12 dense layers ($H_l: \text{BN}\to\text{ReLU}\to 3\times 3\text{ Conv}, k=12$) | $16 \times 32 \times 32$ | $160 \times 32 \times 32$ | $106,656$ |
-| **Transition 1** | $\text{BN}\to\text{ReLU}\to 1\times 1\text{ Conv}\to 2\times 2\text{ AvgPool } (s=2)$ | $160 \times 32 \times 32$ | $160 \times 16 \times 16$ | $160\times 2 + 160\times 160 = 25,920$ |
-| **Dense Block 2** | 12 dense layers ($H_l: \text{BN}\to\text{ReLU}\to 3\times 3\text{ Conv}, k=12$) | $160 \times 16 \times 16$ | $304 \times 16 \times 16$ | $292,416$ |
-| **Transition 2** | $\text{BN}\to\text{ReLU}\to 1\times 1\text{ Conv}\to 2\times 2\text{ AvgPool } (s=2)$ | $304 \times 16 \times 16$ | $304 \times 8 \times 8$ | $304\times 2 + 304\times 304 = 92,720$ |
-| **Dense Block 3** | 12 dense layers ($H_l: \text{BN}\to\text{ReLU}\to 3\times 3\text{ Conv}, k=12$) | $304 \times 8 \times 8$ | $448 \times 8 \times 8$ | $478,176$ |
-| **Head** | Final $\text{BN}\to\text{ReLU}\to\text{GlobalAvgPool}\to\text{Linear}(448 \to 10)$ | $448 \times 8 \times 8$ | $10$ logits | $448\times 2 + (448\times 10 + 10) = 5,386$ |
-| **Total** | **DenseNet-40 (CIFAR-10 configuration)** | **$3 \times 32 \times 32$** | **$10$ Classes** | **$1,019,722$ (~1.02M)** |
+### 2. Architecture Diagram & Tensor Shapes (DenseNet-40, $k=12$, CIFAR-10)
+```text
+Input (B, 3, 32, 32)
+  │
+  ▼  Stem: 3x3 Conv (s=1, p=1, no bias) ──► (B, 16, 32, 32)   [432 params]
+  │
+  ▼  Dense Block 1 (12 layers, k=12, 32x32): x0─┬─►H1─►x1─┬─►...─►H12─►x12 ─► concat
+  │                                               └───────┴──────────────────────► (B, 160, 32, 32) [108,240 params]
+  ▼  Transition 1 (BN -> 1x1 Conv -> 2x2 AvgPool, s=2, θ=1.0) ───────────────────► (B, 160, 16, 16) [25,920 params]
+  │
+  ▼  Dense Block 2 (12 layers, k=12, 16x16): 160 + 12×12 = 304 ch ───────────────► (B, 304, 16, 16) [298,320 params]
+  │
+  ▼  Transition 2 (BN -> 1x1 Conv -> 2x2 AvgPool, s=2, θ=1.0) ───────────────────► (B, 304,  8,  8) [93,024 params]
+  │
+  ▼  Dense Block 3 (12 layers, k=12, 8x8):   304 + 12×12 = 448 ch ───────────────► (B, 448,  8,  8) [488,400 params]
+  │
+  ▼  Head (BN -> ReLU -> GlobalAvgPool -> Linear 448→10) ────────────────────────► (B, 10)          [5,386 params]
+                                                                            Total: 1,019,722 params (~1.02M)
+```
+
+**Hand Parameter Proof (Block 1, Layer 1: $C_{\text{in}}=16, k=12$):**
+- $\text{BN}_1(16)$: $2 \times 16 = \mathbf{32}$ params ($\gamma, \beta$)
+- $3\times 3\text{ Conv}(16 \to 12, \text{bias=False})$: $3 \times 3 \times 16 \times 12 = \mathbf{1,728}$ params
+- **Layer 1 Total:** $32 + 1,728 = \mathbf{1,760}$ params (matches `sum(p.numel())` exactly)
 
 ---
 
-### 3. Analytical Hand Parameter Count Proof (Block 1, Layer 1)
-For $H_1$ with $C_{\text{in}} = 16$ and $k = 12$ (no bottleneck, pre-activation):
-* **$\text{BatchNorm}_1$:** $\gamma, \beta \implies 2 \times C_{\text{in}} = 2 \times 16 = \mathbf{32}$ parameters
-* **$3 \times 3\text{ Conv}$ (no bias):** $C_{\text{in}} \times k \times 3 \times 3 = 16 \times 12 \times 9 = \mathbf{1,728}$ parameters
-* **Layer 1 Total:** $32 + 1,728 = \mathbf{1,760}$ parameters $\equiv \sum p.\text{numel()}$ **(Exact Match)**
+### 3. Key Hyperparameters, Strengths & Weaknesses
+- **Hyperparameters:** Growth rate $k=12$ (narrow per-layer width); Bottleneck $1\times 1\text{ Conv} \to 4k$ (`DenseNet-B`); Compression $\theta=0.5$ (`DenseNet-C`, halves channels at transitions: $\lfloor \theta m \rfloor$); Dropout $p=0.2$ (when unaugmented); SGD + Nesterov $0.9$, weight decay $10^{-4}$, LR $0.1 \xrightarrow{/10} 50\%, 75\%$.
+- **Good at:** Parameter efficiency (0.77M `DenseNet-BC-100` beats 0.85M `ResNet-56`), vanishing-gradient mitigation via direct deep supervision, strong feature reuse on small/medical datasets.
+- **Bad at:** High intermediate activation memory & memory-access cost (MAC) from repeated channel concatenations if checkpointing is disabled; requires matching $(H \times W)$ inside each block.
 
 ---
 
-### 4. Key Architectural Hyperparameters
-* **Growth Rate ($k=12$):** Channels output by each layer. Governs capacity and memory scaling.
-* **Bottleneck (DenseNet-B):** Injects $\text{BN}\to 1\times 1\text{ Conv}$ compressing $C_{\text{in}} \to 4k$ before $3\times 3$ conv. Suppresses quadratic parameter explosion in deep models.
-* **Transition Compression ($\theta=0.5$ in DenseNet-C):** Halves channels at transitions ($\lfloor \theta \cdot m \rfloor$). Discards redundant feature maps.
-* **Dropout ($p=0.2$):** Injected after $3\times 3$ conv only when trained without data augmentation to curb co-adaptation.
-
----
-
-### 5. Strengths & Practical Trade-offs
-* **Strengths:** Direct gradient highways eliminate vanishing gradients; explicit feature reuse yields superior parameter efficiency over ResNets; implicit deep supervision accelerates convergence.
-* **Trade-offs:** Concatenating tensors produces large intermediate memory allocations; higher GPU memory-access cost (MAC) can yield lower wall-clock throughput without memory-efficient concatenation.
-
----
-
-### 6. Viva Self-Check Questions (Quick Revision)
-1. **Q: Why are transition layers needed instead of one giant dense block?**  
-   *A:* Concatenation strictly requires identical spatial resolution $(H \times W)$. Transition layers allow necessary spatial downsampling (pooling) and channel compression between blocks.
-2. **Q: In DenseNet-40, how many input channels enter Layer 7 of Dense Block 2?**  
-   *A:* $k_0 = 160$ (from Transition 1). $C_{\text{in}}(7) = 160 + (7 - 1) \times 12 = 160 + 72 = \mathbf{232}$ channels.
-3. **Q: Why do convolutions in DenseNet omit bias parameters ($\text{bias}=\text{False}$)?**  
-   *A:* Convolution is immediately preceded or followed by Batch Normalization, whose $\beta$ parameter absorbs any constant additive bias, rendering convolutional bias redundant.
+### 4. Three Viva Self-Check Questions
+1. **Why are transition layers needed between dense blocks?** Concatenation requires identical $(H, W)$; transitions downsample spatially ($2\times 2$ AvgPool) and compress channels ($\lfloor \theta m \rfloor$).
+2. **How many input channels enter Layer 7 of Dense Block 2 in DenseNet-40 ($k=12$)?** $k_0 = 160 \implies C_{\text{in}}(7) = 160 + (7-1)\times 12 = \mathbf{232}$ channels.
+3. **Why do DenseNet convolutions set `bias=False`?** Every conv precedes or follows Batch Normalization, whose learnable shift $\beta$ absorbs any constant bias.

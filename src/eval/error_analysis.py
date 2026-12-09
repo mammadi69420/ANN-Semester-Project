@@ -47,9 +47,11 @@ def analyze_misclassifications(
     device: torch.device,
     class_names: List[str],
     max_samples: int = 16,
+    threshold: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
-    Gathers all misclassified samples from a dataloader for visual inspection and analysis.
+    Gathers misclassified samples from a dataloader for visual inspection and analysis.
+    Supports optional binary decision threshold (e.g. clinical sensitivity operating point).
     """
     model.eval()
     misclassified_imgs = []
@@ -64,10 +66,19 @@ def analyze_misclassifications(
         for inputs, targets in dataloader:
             inputs = inputs.to(device)
             targets = targets.to(device)
-            outputs = model(inputs)
+            if targets.dim() > 1:
+                targets = targets.squeeze(-1)
+            targets = targets.long()
 
+            outputs = model(inputs)
             probs = torch.softmax(outputs, dim=1)
-            confs, preds = torch.max(probs, dim=1)
+
+            if threshold is not None and probs.shape[1] == 2:
+                pos_probs = probs[:, 1]
+                preds = (pos_probs >= threshold).long()
+                confs = torch.where(preds == 1, pos_probs, probs[:, 0])
+            else:
+                confs, preds = torch.max(probs, dim=1)
 
             all_targets.extend(targets.cpu().numpy().tolist())
             all_preds.extend(preds.cpu().numpy().tolist())
@@ -153,7 +164,9 @@ def plot_misclassified_grid(
         axes[i].axis("off")
 
     plt.suptitle("Misclassified Test Samples Inspection", fontsize=14, y=1.02)
-    os.makedirs(os.path.dirname(save_path), exist_ok=True)
+    save_dir = os.path.dirname(save_path)
+    if save_dir:
+        os.makedirs(save_dir, exist_ok=True)
     plt.savefig(save_path, bbox_inches="tight", dpi=150)
     plt.close()
     print(f"[Error Analysis] Misclassified grid saved to {save_path}")

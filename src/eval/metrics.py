@@ -165,7 +165,9 @@ def plot_confusion_matrix(
     plt.tight_layout()
 
     if save_path:
-        os.makedirs(os.path.dirname(save_path), exist_ok=True)
+        save_dir = os.path.dirname(save_path)
+        if save_dir:
+            os.makedirs(save_dir, exist_ok=True)
         plt.savefig(save_path, bbox_inches="tight", dpi=150)
         plt.close()
         print(f"[Metrics] Confusion matrix saved to {save_path}")

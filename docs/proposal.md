@@ -60,7 +60,7 @@ In compliance with CS-320 project guidelines, the workload is distributed across
 - **Week 8 (30 Oct) [M1-2]:** Architecture walkthrough, hand parameter count proofs, DataLoader tensor verification, overfit-one-batch sanity test, baseline training curves. *(Completed)*
 - **Week 9:** Mid-semester examinations. *(Completed)*
 - **Week 10 (13 Nov):** Full pre-flight code freeze, PyTorch checklist validation, bug diary curation, and reproduction pipeline readiness. *(Completed)*
-- **Week 11 (20 Nov) [M3]:** CIFAR-10+ key result reproduction (DenseNet-40 vs. ResNet-56) with paper comparison. *(Scheduled)*
+- **Week 11 (20 Nov) [M3]:** CIFAR-10+ key result reproduction (DenseNet-40 vs. ResNet-56) with paper comparison (`experiments/reproduce_cifar.py` -> `results/reproduction_summary.csv`, `results/reproduction_comparison.png`). *(Pipeline Ready — Run Colab 100/300ep for final numbers)*
 - **Week 13 (4 Dec) [M4]:** MedMNIST PneumoniaMNIST medical transfer benchmark, systematic OFAT ablations, and error analysis. *(Scheduled)*
 - **Week 15 (18 Dec) [M5]:** Final technical report, printed architecture one-pager, and demo rehearsal. *(Scheduled)*
 - **Weeks 16–17 (21 Dec – 1 Jan):** Interactive live demo, project presentation, and individual viva examinations. *(Scheduled)*

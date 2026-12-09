@@ -147,7 +147,8 @@ def evaluate(
             inputs = inputs.to(device, non_blocking=True)
             targets = targets.to(device, non_blocking=True)
             if targets.dim() > 1:
-                targets = targets.squeeze(-1).long()
+                targets = targets.squeeze(-1)
+            targets = targets.long()
 
             outputs = model(inputs)
             loss = criterion(outputs, targets)
@@ -192,6 +193,39 @@ def save_checkpoint(
     return last_path
 
 
+def _load_checkpoint_full(
+    checkpoint_path: str,
+    model: nn.Module,
+    optimizer: Optional[torch.optim.Optimizer] = None,
+    scheduler: Optional[Any] = None,
+    scaler: Optional[torch.cuda.amp.GradScaler] = None,
+    device: torch.device = torch.device("cpu"),
+) -> Tuple[int, float, List[Dict[str, Any]]]:
+    """Loads checkpoint and returns (start_epoch, best_metric, history_records)."""
+    if not os.path.exists(checkpoint_path):
+        raise FileNotFoundError(f"Checkpoint file not found: {checkpoint_path}")
+
+    print(f"[Checkpoint] Loading state from {checkpoint_path}...")
+    try:
+        checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
+    except TypeError:
+        checkpoint = torch.load(checkpoint_path, map_location=device)
+
+    model.load_state_dict(checkpoint["model_state_dict"])
+    if optimizer is not None and "optimizer_state_dict" in checkpoint:
+        optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+    if scheduler is not None and "scheduler_state_dict" in checkpoint and checkpoint["scheduler_state_dict"] is not None:
+        scheduler.load_state_dict(checkpoint["scheduler_state_dict"])
+    if scaler is not None and "scaler_state_dict" in checkpoint and checkpoint["scaler_state_dict"] is not None:
+        scaler.load_state_dict(checkpoint["scaler_state_dict"])
+
+    start_epoch = int(checkpoint.get("epoch", 0)) + 1
+    best_metric = float(checkpoint.get("best_metric", 0.0))
+    history = list(checkpoint.get("history", []))
+    print(f"[Checkpoint] Successfully resumed from epoch {start_epoch - 1} (Best metric: {best_metric:.4f})")
+    return start_epoch, best_metric, history
+
+
 def load_checkpoint(
     checkpoint_path: str,
     model: nn.Module,
@@ -206,23 +240,14 @@ def load_checkpoint(
     Returns:
         start_epoch (int): Next epoch to execute.
     """
-    if not os.path.exists(checkpoint_path):
-        raise FileNotFoundError(f"Checkpoint file not found: {checkpoint_path}")
-
-    print(f"[Checkpoint] Loading state from {checkpoint_path}...")
-    checkpoint = torch.load(checkpoint_path, map_location=device)
-
-    model.load_state_dict(checkpoint["model_state_dict"])
-    if optimizer is not None and "optimizer_state_dict" in checkpoint:
-        optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
-    if scheduler is not None and "scheduler_state_dict" in checkpoint:
-        scheduler.load_state_dict(checkpoint["scheduler_state_dict"])
-    if scaler is not None and "scaler_state_dict" in checkpoint and checkpoint["scaler_state_dict"] is not None:
-        scaler.load_state_dict(checkpoint["scaler_state_dict"])
-
-    start_epoch = checkpoint.get("epoch", 0) + 1
-    best_metric = checkpoint.get("best_metric", 0.0)
-    print(f"[Checkpoint] Successfully resumed from epoch {start_epoch - 1} (Best metric: {best_metric:.4f})")
+    start_epoch, _, _ = _load_checkpoint_full(
+        checkpoint_path=checkpoint_path,
+        model=model,
+        optimizer=optimizer,
+        scheduler=scheduler,
+        scaler=scaler,
+        device=device,
+    )
     return start_epoch
 
 
@@ -256,7 +281,9 @@ def plot_training_curves(
     ax2.grid(True, linestyle="--", alpha=0.5)
 
     plt.tight_layout()
-    os.makedirs(os.path.dirname(save_path), exist_ok=True)
+    save_dir = os.path.dirname(save_path)
+    if save_dir:
+        os.makedirs(save_dir, exist_ok=True)
     plt.savefig(save_path, bbox_inches="tight", dpi=150)
     plt.close()
     print(f"[Curves] Training plots written to {save_path}")
@@ -294,11 +321,13 @@ def train_model(
 
     start_epoch = 1
     best_metric_val = 0.0
+    history_records: List[Dict[str, Any]] = []
 
     if resume_path and os.path.exists(resume_path):
-        start_epoch = load_checkpoint(resume_path, model, optimizer, scheduler, scaler, device)
+        start_epoch, best_metric_val, history_records = _load_checkpoint_full(
+            resume_path, model, optimizer, scheduler, scaler, device
+        )
 
-    history_records: List[Dict[str, Any]] = []
     csv_log_path = os.path.join(results_dir, f"{experiment_name}_history.csv")
 
     total_start_time = time.time()

@@ -81,11 +81,12 @@ def generate_densenet40_shape_table(
                     "Spatial Size": f"{new_f.size(2)}x{new_f.size(3)}",
                 })
 
+            block_in_shape = tuple(x.shape)
             x = torch.cat(features, dim=1)
             records.append({
                 "Stage": name,
                 "Module": f"Full {name} Concatenation",
-                "Input Shape": f"(1, {module.in_channels}, 32, 32)",
+                "Input Shape": f"{block_in_shape}",
                 "Output Shape": f"{tuple(x.shape)}",
                 "Channels In": module.in_channels,
                 "Channels Out": x.size(1),
@@ -161,7 +162,9 @@ def generate_densenet40_shape_table(
 
     content = "\n".join(lines) + "\n"
 
-    os.makedirs(os.path.dirname(save_path), exist_ok=True)
+    save_dir = os.path.dirname(save_path)
+    if save_dir:
+        os.makedirs(save_dir, exist_ok=True)
     with open(save_path, "w", encoding="utf-8") as f:
         f.write(content)
 

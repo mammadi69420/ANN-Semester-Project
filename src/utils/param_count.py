@@ -8,7 +8,7 @@ Purpose:
     and verifies them against PyTorch's runtime sum(p.numel()).
     Specifically proves:
     1. Block 1, Layer 1 of DenseNet-40 (C_in=16, k=12) = 1,760 parameters.
-    2. DenseNet-40 total parameter count matches ~1.0M (1,019,626 exact).
+    2. DenseNet-40 total parameter count matches ~1.0M (1,019,722 exact).
     3. DenseNet-BC-100 parameter count matches ~0.8M (769,162 exact).
     4. Custom DenseNet-121 matches torchvision.models.densenet121 parameter-for-parameter.
 """
@@ -130,12 +130,17 @@ def compare_with_torchvision_densenet121() -> Dict[str, Any]:
 def map_torchvision_state_dict_to_custom(tv_state_dict: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
     """
     Maps state_dict keys from torchvision.models.densenet121 to custom DenseNet.
-    The only naming difference is that torchvision uses 'norm1'/'norm2' inside dense layers,
-    whereas custom uses 'bn1'/'bn2'.
+    Naming differences:
+    - torchvision uses 'norm1'/'norm2' inside dense layers, whereas custom uses 'bn1'/'bn2'.
+    - torchvision uses 'features.norm5' for the final BatchNorm, whereas custom uses 'features.norm_final'.
     """
     custom_state_dict = {}
     for k, v in tv_state_dict.items():
-        new_k = k.replace(".norm1.", ".bn1.").replace(".norm2.", ".bn2.")
+        new_k = (
+            k.replace(".norm1.", ".bn1.")
+            .replace(".norm2.", ".bn2.")
+            .replace("features.norm5.", "features.norm_final.")
+        )
         custom_state_dict[new_k] = v
     return custom_state_dict
 

@@ -59,6 +59,9 @@ def test_densenet121_torchvision_match():
     Both should have the exact same number of parameters for the 1000-class ImageNet configuration.
     """
     res = compare_with_torchvision_densenet121()
+    assert res["custom_hand"] == res["custom_runtime"], (
+        f"Hand count ({res['custom_hand']}) != runtime ({res['custom_runtime']})"
+    )
     assert res["match"] is True, (
         f"Custom DenseNet-121 ({res['custom_runtime']}) did not match torchvision ({res['torchvision_runtime']})"
     )

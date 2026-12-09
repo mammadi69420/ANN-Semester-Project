@@ -47,3 +47,11 @@ SOFTWARE.
 - **Underlying Clinical Source:** Kermany et al. (Cell 2018), "Identifying Medical Diagnoses and Treatable Diseases by Image-Based Deep Learning" (Pediatric chest X-rays from Guangzhou Women and Children's Medical Center).
 - **Dataset License:** **Creative Commons Attribution 4.0 International (CC BY 4.0)**.
 - **Usage in this Project:** Binary pediatric pneumonia classification (Normal vs Pneumonia) at resolution $64 \times 64$ (with ablations at $28 \times 28$ and $128 \times 128$).
+
+---
+
+## 3. Reference Implementations & Pretrained Weights
+- **DenseNet Paper & Reference Architecture:** Huang et al. (2017), *Densely Connected Convolutional Networks* (CVPR 2017). Custom PyTorch modules (`src/models/dense_layer.py`, `dense_block.py`, `transition.py`, `densenet.py`) are implemented from scratch following the paper specification.
+- **Torchvision DenseNet-121 & ImageNet Weights:** `torchvision.models.densenet121` (`DenseNet121_Weights.DEFAULT`), distributed under the **BSD 3-Clause License** (PyTorch/TorchVision contributors). Used for (a) "Beyond the lecture" parameter and forward-logit equivalence verification, and (b) fine-tuning transfer baseline on PneumoniaMNIST (`src/models/pretrained.py`).
+- **ResNet-56 CIFAR Baseline:** He et al. (2016), *Deep Residual Learning for Image Recognition* (CVPR 2016), implemented in `src/models/resnet_cifar.py`.
+- **MedMNIST Reference Notebook:** Official MedMNIST v2/v3 quickstart tutorial (`medmnist-download-data-and-model.ipynb`), used to adapt the 5-layer `SimpleCNN` baseline (`src/models/simple_cnn.py`).

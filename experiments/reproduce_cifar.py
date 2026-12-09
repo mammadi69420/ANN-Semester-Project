@@ -20,16 +20,28 @@ Training Hyperparameters:
 
 import os
 import sys
+import csv
 import argparse
 import time
 import torch
 import torch.nn as nn
 import torch.optim as optim
+import matplotlib.pyplot as plt
 
 from src.models.densenet import densenet40_cifar, densenet_bc_100_cifar
 from src.models.resnet_cifar import resnet56_cifar
-from src.data.cifar import get_cifar10_dataloaders
-from src.train.engine import train_model, set_seed, get_device, evaluate
+from src.data.cifar import get_cifar10_dataloaders, CIFAR10_CLASSES
+from src.train.engine import train_model, set_seed, get_device, evaluate, load_checkpoint
+from src.eval.metrics import plot_confusion_matrix
+from src.eval.error_analysis import analyze_misclassifications, plot_misclassified_grid
+from src.eval.internals import generate_feature_reuse_heatmap
+
+# Reference CIFAR-10+ test errors (%) reported in Huang et al. (CVPR 2017), Table 2
+PAPER_REFERENCE = {
+    "densenet40": {"paper_err": 5.24, "paper_params": "1.0M"},
+    "densenet_bc_100": {"paper_err": 4.51, "paper_params": "0.8M"},
+    "resnet56": {"paper_err": 6.97, "paper_params": "0.85M"},
+}
 
 
 def parse_args():
@@ -52,7 +64,7 @@ def parse_args():
     return parser.parse_args()
 
 
-def run_experiment(model_name: str, args, train_loader, val_loader, test_loader, device):
+def run_experiment(model_name: str, args, train_loader, val_loader, test_loader, meta, device):
     print(f"\n{'='*70}")
     print(f"STARTING CIFAR-10 REPRODUCTION: {model_name.upper()}")
     print(f"{'='*70}")
@@ -104,6 +116,10 @@ def run_experiment(model_name: str, args, train_loader, val_loader, test_loader,
         primary_metric="accuracy",
     )
 
+    best_ckpt = os.path.join(args.checkpoint_dir, f"{exp_name}_best_val.pt")
+    if os.path.exists(best_ckpt):
+        load_checkpoint(best_ckpt, trained_model, device=device)
+
     # Final Evaluation on the 10,000 Test Set
     test_metrics = evaluate(trained_model, test_loader, criterion, device, is_binary=False)
     test_acc = test_metrics["accuracy"] * 100.0
@@ -112,6 +128,31 @@ def run_experiment(model_name: str, args, train_loader, val_loader, test_loader,
     print(f"\n[{model_name}] Final Test Evaluation:")
     print(f"  - Test Accuracy: {test_acc:.2f}%")
     print(f"  - Test Top-1 Error: {test_err:.2f}%\n")
+
+    # Stage 5 Diagnostics: Error analysis, confusion matrix, and DenseNet internals
+    misclass = analyze_misclassifications(
+        trained_model, test_loader, device, CIFAR10_CLASSES, max_samples=16
+    )
+    plot_confusion_matrix(
+        misclass["all_targets"],
+        misclass["all_preds"],
+        class_names=CIFAR10_CLASSES,
+        title=f"CIFAR-10+ {model_name} Confusion Matrix",
+        save_path=os.path.join(args.results_dir, f"{exp_name}_cm.png"),
+    )
+    plot_misclassified_grid(
+        misclass,
+        class_names=CIFAR10_CLASSES,
+        mean=meta["mean"],
+        std=meta["std"],
+        save_path=os.path.join(args.results_dir, f"{exp_name}_misclassified.png"),
+    )
+    if "densenet" in model_name:
+        generate_feature_reuse_heatmap(
+            trained_model,
+            block_idx=1,
+            save_path=os.path.join(args.results_dir, f"{exp_name}_feature_reuse.png"),
+        )
 
     return {
         "model": model_name,
@@ -137,17 +178,103 @@ def main():
 
     results = []
     for m in models_to_run:
-        res = run_experiment(m, args, train_loader, val_loader, test_loader, device)
+        res = run_experiment(m, args, train_loader, val_loader, test_loader, meta, device)
         results.append(res)
 
-    print("\n" + "=" * 60)
-    print("REPRODUCTION SUMMARY TABLE (CIFAR-10+)")
-    print("=" * 60)
-    print(f"{'Model':<20} | {'Parameters':<12} | {'Test Acc (%)':<14} | {'Test Error (%)':<14}")
-    print("-" * 60)
+    epochs_ran = 2 if args.smoke else args.epochs
+    os.makedirs(args.results_dir, exist_ok=True)
+
+    print("\n" + "=" * 86)
+    print(f"REPRODUCTION SUMMARY TABLE (CIFAR-10+, {epochs_ran} epochs)")
+    print("=" * 86)
+    print(
+        f"{'Model':<18} | {'Params':<11} | {'Your Acc (%)':<12} | "
+        f"{'Your Err (%)':<12} | {'Paper Err (%)':<13} | {'Gap (%)':<8}"
+    )
+    print("-" * 86)
+
+    csv_rows = []
     for r in results:
-        print(f"{r['model']:<20} | {r['params']:<12,d} | {r['test_acc']:<14.2f} | {r['test_err']:<14.2f}")
-    print("=" * 60)
+        ref = PAPER_REFERENCE.get(r["model"], {"paper_err": float("nan"), "paper_params": "N/A"})
+        paper_err = ref["paper_err"]
+        gap = r["test_err"] - paper_err
+        print(
+            f"{r['model']:<18} | {r['params']:<11,d} | {r['test_acc']:<12.2f} | "
+            f"{r['test_err']:<12.2f} | {paper_err:<13.2f} | {gap:+8.2f}"
+        )
+        csv_rows.append({
+            "model": r["model"],
+            "params": r["params"],
+            "paper_params": ref["paper_params"],
+            "epochs": epochs_ran,
+            "test_acc": round(r["test_acc"], 4),
+            "test_err": round(r["test_err"], 4),
+            "paper_err": paper_err,
+            "gap_err": round(gap, 4),
+        })
+    print("=" * 86)
+
+    if epochs_ran < 300:
+        print(
+            f"[Note] Paper reference errors are from 300-epoch full training. "
+            f"At {epochs_ran} epochs (Colab/smoke scale), a positive error gap is expected "
+            f"due to shorter SGD MultiStepLR annealing."
+        )
+
+    csv_path = os.path.join(args.results_dir, "reproduction_summary.csv")
+    fieldnames = ["model", "params", "paper_params", "epochs", "test_acc", "test_err", "paper_err", "gap_err"]
+    merged_rows = csv_rows
+    if args.model != "all" and os.path.exists(csv_path):
+        try:
+            with open(csv_path, "r", newline="") as f:
+                existing = {row["model"]: row for row in csv.DictReader(f)}
+            for row in csv_rows:
+                existing[row["model"]] = row
+            merged_rows = list(existing.values())
+        except Exception:
+            merged_rows = csv_rows
+
+    with open(csv_path, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(merged_rows)
+    print(f"[Reproduction] Saved summary CSV to {csv_path}")
+
+    # Save side-by-side comparison bar chart (Your Test Error vs Paper Test Error)
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    models = [row["model"] for row in merged_rows]
+    yours = [float(row["test_err"]) for row in merged_rows]
+    papers = [float(row["paper_err"]) for row in merged_rows]
+    x = list(range(len(models)))
+    width = 0.35
+
+    bars1 = ax.bar([i - width / 2 for i in x], yours, width, label=f"Ours ({epochs_ran} ep)", color="#2b6cb0")
+    bars2 = ax.bar([i + width / 2 for i in x], papers, width, label="Paper (300 ep, CVPR 2017)", color="#ed8936")
+
+    ax.set_ylabel("Top-1 Test Error (%)")
+    ax.set_title("CIFAR-10+ Reproduction: Ours vs. DenseNet Paper")
+    ax.set_xticks(x)
+    ax.set_xticklabels(models)
+    ax.legend()
+    ax.grid(axis="y", linestyle="--", alpha=0.4)
+
+    for bar in list(bars1) + list(bars2):
+        h = bar.get_height()
+        ax.annotate(
+            f"{h:.2f}%",
+            xy=(bar.get_x() + bar.get_width() / 2, h),
+            xytext=(0, 3),
+            textcoords="offset points",
+            ha="center",
+            va="bottom",
+            fontsize=8,
+        )
+
+    fig.tight_layout()
+    plot_path = os.path.join(args.results_dir, "reproduction_comparison.png")
+    fig.savefig(plot_path, dpi=150)
+    plt.close(fig)
+    print(f"[Reproduction] Saved comparison plot to {plot_path}")
 
 
 if __name__ == "__main__":

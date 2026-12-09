@@ -100,6 +100,11 @@ class PretrainedDenseNet121(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if self.resize_to_224 and (x.shape[-2] != 224 or x.shape[-1] != 224):
             x = F.interpolate(x, size=(224, 224), mode="bilinear", align_corners=False)
+        elif x.shape[-2] < 32 or x.shape[-1] < 32:
+            raise ValueError(
+                f"PretrainedDenseNet121 requires spatial dims >= 32x32 when resize_to_224=False "
+                f"(got {tuple(x.shape[-2:])}). Pass resize_to_224=True or size >= 64."
+            )
 
         features = self.features(x)
         out = F.relu(features, inplace=True)

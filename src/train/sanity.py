@@ -17,11 +17,30 @@ Performs 3 Critical Sanity Checks before any full-scale training run:
      receives non-zero gradients (no dead layers, vanishing gradients, or detached tensors).
 """
 
+import copy
 import math
 from typing import Dict, Any, Tuple
 import torch
 import torch.nn as nn
 import torch.optim as optim
+
+
+def _prepare_batch(
+    model: nn.Module,
+    inputs: torch.Tensor,
+    targets: torch.Tensor,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Moves batch tensors onto the model's device and normalizes target shape/dtype."""
+    try:
+        device = next(model.parameters()).device
+    except StopIteration:
+        device = inputs.device
+    inputs = inputs.to(device)
+    targets = targets.to(device)
+    if targets.dim() > 1:
+        targets = targets.squeeze(-1)
+    targets = targets.long()
+    return inputs, targets
 
 
 def check_initial_loss(
@@ -39,6 +58,7 @@ def check_initial_loss(
     was_training = model.training
     model.train()
     criterion = nn.CrossEntropyLoss()
+    inputs, targets = _prepare_batch(model, inputs, targets)
 
     with torch.no_grad():
         outputs = model(inputs)
@@ -65,7 +85,9 @@ def check_gradient_flow(
     """
     Verifies that all trainable parameters receive non-zero gradients.
     """
+    was_training = model.training
     model.train()
+    inputs, targets = _prepare_batch(model, inputs, targets)
     optimizer = optim.SGD(model.parameters(), lr=0.01)
     optimizer.zero_grad()
 
@@ -82,6 +104,9 @@ def check_gradient_flow(
             total_params += 1
             if param.grad is None or param.grad.abs().sum().item() == 0.0:
                 zero_grad_layers.append(name)
+
+    optimizer.zero_grad(set_to_none=True)
+    model.train(was_training)
 
     passed = (len(zero_grad_layers) == 0)
 
@@ -103,13 +128,19 @@ def overfit_single_batch(
     num_steps: int = 60,
     lr: float = 0.005,
     target_loss: float = 0.15,
+    restore_weights: bool = True,
 ) -> Tuple[float, float, bool]:
     """
     Overfits a single batch of data to verify optimization capacity.
     Uses Adam with lr=0.005 (optimal for rapid single-batch convergence).
+    Restores the model's initial weights afterwards by default so downstream checks stay clean.
     """
+    was_training = model.training
+    orig_state = copy.deepcopy(model.state_dict()) if restore_weights else None
     model.train()
-    
+
+    inputs, targets = _prepare_batch(model, inputs, targets)
+
     # Use a standard 16-32 sample subset if the batch is large, ensuring fast 100% convergence
     if inputs.size(0) > 32:
         inputs = inputs[:32]
@@ -122,19 +153,24 @@ def overfit_single_batch(
     final_loss = 0.0
     final_acc = 0.0
 
-    for step in range(num_steps):
-        optimizer.zero_grad()
-        outputs = model(inputs)
-        loss = criterion(outputs, targets)
-        loss.backward()
-        optimizer.step()
+    try:
+        for step in range(num_steps):
+            optimizer.zero_grad()
+            outputs = model(inputs)
+            loss = criterion(outputs, targets)
+            loss.backward()
+            optimizer.step()
 
-        if step == 0:
-            initial_loss = loss.item()
+            if step == 0:
+                initial_loss = loss.item()
 
-    final_loss = loss.item()
-    preds = torch.argmax(outputs, dim=1)
-    final_acc = (preds == targets).float().mean().item()
+        final_loss = loss.item()
+        preds = torch.argmax(outputs, dim=1)
+        final_acc = (preds == targets).float().mean().item()
+    finally:
+        if orig_state is not None:
+            model.load_state_dict(orig_state)
+        model.train(was_training)
 
     passed = (final_loss < target_loss) or (final_acc >= 0.95)
 

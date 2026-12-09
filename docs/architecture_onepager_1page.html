@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>DenseNet (CVPR 2017) — 1-Page Architecture Reference</title>
+<style>
+  @page { size: A4 portrait; margin: 10mm 12mm; }
+  body { font-family: "Liberation Sans", Arial, Helvetica, sans-serif; font-size: 9.2pt; line-height: 1.32; color: #1a202c; margin: 0; }
+  h1 { font-size: 13.5pt; margin: 0 0 2px 0; color: #1a365d; border-bottom: 2px solid #2b6cb0; padding-bottom: 3px; }
+  .meta { font-size: 8.2pt; color: #4a5568; margin-bottom: 7px; }
+  h2 { font-size: 10pt; margin: 7px 0 3px 0; color: #2b6cb0; border-left: 3px solid #2b6cb0; padding-left: 5px; }
+  p, ul, ol { margin: 2px 0 4px 0; }
+  ul, ol { padding-left: 16px; }
+  .eq { background: #f7fafc; border: 1px solid #e2e8f0; border-radius: 3px; padding: 3px 8px; font-family: "Liberation Serif", Georgia, serif; text-align: center; margin: 4px 0; font-size: 9.5pt; }
+  pre { background: #f7fafc; border: 1px solid #cbd5e0; border-radius: 3px; padding: 5px 7px; font-family: "Liberation Mono", monospace; font-size: 7.4pt; line-height: 1.25; margin: 3px 0; white-space: pre; }
+  table { width: 100%; border-collapse: collapse; font-size: 8pt; margin: 4px 0; }
+  th, td { border: 1px solid #cbd5e0; padding: 2px 5px; text-align: left; }
+  th { background: #edf2f7; font-weight: bold; }
+  .grid2 { display: table; width: 100%; table-layout: fixed; }
+  .col { display: table-cell; vertical-align: top; width: 50%; }
+  .col-left { padding-right: 6px; }
+  .col-right { padding-left: 6px; }
+  .qa li { margin-bottom: 2px; }
+</style>
+</head>
+<body>
+  <h1>DenseNet (CVPR 2017) &mdash; 1-Page Architecture Reference</h1>
+  <div class="meta">
+    <strong>Course:</strong> CS-320 Artificial Neural Networks &amp; Deep Learning &middot; Fall 2026 &middot; NBC, NUST &nbsp;|&nbsp;
+    <strong>Paper:</strong> Huang, Liu, van der Maaten, Weinberger (CVPR 2017)<br>
+    <strong>Team P03:</strong> Mohammad Abdul Rehman (Paper Lead) &middot; Muhammad Wajahat (Data Lead) &middot; Aiman Aslam (Experiments Lead)
+  </div>
+
+  <h2>1. Key Architectural Idea &amp; Equations</h2>
+  <p>ResNet adds skip features (<b>x</b><sub><i>l</i></sub> = <i>H<sub>l</sub></i>(<b>x</b><sub><i>l</i>&minus;1</sub>) + <b>x</b><sub><i>l</i>&minus;1</sub>), superimposing early and late representations. <b>DenseNet replaces summation with channel-wise concatenation</b>, giving every layer direct access to all preceding feature maps:</p>
+  <div class="eq">
+    <b>x</b><sub><i>l</i></sub> = <i>H<sub>l</sub></i>([<b>x</b><sub>0</sub>, <b>x</b><sub>1</sub>, &hellip;, <b>x</b><sub><i>l</i>&minus;1</sub>]), &nbsp;&nbsp;&nbsp;
+    <i>C</i><sub>in</sub>(<i>l</i>) = <i>k</i><sub>0</sub> + (<i>l</i> &minus; 1)&middot;<i>k</i>, &nbsp;&nbsp;&nbsp;
+    <i>H<sub>l</sub></i>(&middot;) = Conv<sub>3&times;3</sub>(ReLU(BN(&middot;)))
+  </div>
+
+  <h2>2. Architecture Diagram &amp; Tensor Flow (DenseNet-40, <i>k</i>=12, CIFAR-10)</h2>
+  <pre>Input (B, 3, 32, 32)
+  │
+  ▼  Stem: 3×3 Conv (s=1, p=1, no bias) ──► (B, 16, 32, 32)   [432 params]
+  │
+  ▼  Dense Block 1 (12 layers, k=12, 32×32): x0─┬─►H1─►x1─┬─►...─►H12─►x12 ─► concat
+  │                                               └───────┴──────────────────────► (B, 160, 32, 32) [108,240 params]
+  ▼  Transition 1 (BN → 1×1 Conv → 2×2 AvgPool, s=2, θ=1.0) ───────────────────► (B, 160, 16, 16) [25,920 params]
+  │
+  ▼  Dense Block 2 (12 layers, k=12, 16×16): 160 + 12×12 = 304 ch ───────────────► (B, 304, 16, 16) [298,320 params]
+  │
+  ▼  Transition 2 (BN → 1×1 Conv → 2×2 AvgPool, s=2, θ=1.0) ───────────────────► (B, 304,  8,  8) [93,024 params]
+  │
+  ▼  Dense Block 3 (12 layers, k=12, 8×8):   304 + 12×12 = 448 ch ───────────────► (B, 448,  8,  8) [488,400 params]
+  │
+  ▼  Head (BN → ReLU → GlobalAvgPool → Linear 448→10) ──────────────────────────► (B, 10)          [5,386 params]
+                                                                            Total: 1,019,722 params (~1.02M)</pre>
+
+  <div class="grid2">
+    <div class="col col-left">
+      <h2>3. Hand Parameter Proof (Block 1, Layer 1)</h2>
+      <p>For <i>H</i><sub>1</sub> with <i>C</i><sub>in</sub> = 16, <i>k</i> = 12 (no bottleneck):</p>
+      <ul>
+        <li><b>BatchNorm<sub>1</sub>(16):</b> 2 &times; 16 = <b>32</b> params (&gamma;, &beta;)</li>
+        <li><b>3&times;3 Conv(16 &rarr; 12, bias=False):</b> 3&times;3&times;16&times;12 = <b>1,728</b> params</li>
+        <li><b>Total:</b> 32 + 1,728 = <b>1,760</b> params (= <code>sum(p.numel())</code>)</li>
+      </ul>
+      <h2>4. Key Hyperparameters</h2>
+      <ul>
+        <li><b>Growth Rate (<i>k</i>=12):</b> Feature maps added per layer.</li>
+        <li><b>Bottleneck (DenseNet-B):</b> 1&times;1 Conv reduces <i>C</i><sub>in</sub> &rarr; 4<i>k</i> before 3&times;3 Conv.</li>
+        <li><b>Compression (&theta;=0.5, DenseNet-C):</b> Halves channels at transitions (&lfloor;&theta;<i>m</i>&rfloor;).</li>
+        <li><b>Optimization:</b> SGD + Nesterov 0.9, WD 10<sup>&minus;4</sup>, LR 0.1 (/10 at 50%, 75%).</li>
+      </ul>
+    </div>
+    <div class="col col-right">
+      <h2>5. Strengths &amp; Weaknesses</h2>
+      <ul>
+        <li><b>Good at:</b> High parameter efficiency (0.77M DenseNet-BC-100 beats 0.85M ResNet-56), strong gradient flow (implicit deep supervision), feature reuse on small/medical imaging data.</li>
+        <li><b>Bad at:</b> High intermediate VRAM &amp; memory-access cost (MAC) from repeated concatenations without gradient checkpointing; fixed spatial resolution required within blocks.</li>
+      </ul>
+      <h2>6. Three Self-Check Questions</h2>
+      <ol class="qa">
+        <li><b>Why are transition layers required?</b> Concatenation requires equal (<i>H,W</i>); transitions downsample spatially and compress channels.</li>
+        <li><b>Input channels to Block 2, Layer 7?</b> <i>k</i><sub>0</sub>=160 &rArr; 160 + (7&minus;1)&times;12 = <b>232</b>.</li>
+        <li><b>Why <code>bias=False</code> in Conv layers?</b> Adjacent BatchNorm &beta; absorbs constant bias.</li>
+      </ol>
+    </div>
+  </div>
+</body>
+</html>

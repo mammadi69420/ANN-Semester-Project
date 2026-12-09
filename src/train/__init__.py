@@ -9,6 +9,7 @@ from src.train.engine import (
     save_checkpoint,
     load_checkpoint,
     set_seed,
+    get_device,
     plot_training_curves,
 )
 from src.train.sanity import run_sanity_checks
@@ -21,6 +22,7 @@ __all__ = [
     "save_checkpoint",
     "load_checkpoint",
     "set_seed",
+    "get_device",
     "plot_training_curves",
     "run_sanity_checks",
     "run_lr_range_test",

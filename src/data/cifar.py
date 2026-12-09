@@ -106,9 +106,9 @@ def compute_cifar10_train_stats(
             range(total_len), [train_size, val_size], generator=generator
         )
 
-        channels_sum = torch.zeros(3)
-        channels_squared_sum = torch.zeros(3)
-        num_batches = 0
+        channels_sum = torch.zeros(3, dtype=torch.float64)
+        channels_squared_sum = torch.zeros(3, dtype=torch.float64)
+        total_pixels = 0
 
         loader = DataLoader(
             Subset(raw_dataset, train_indices.indices),
@@ -118,12 +118,15 @@ def compute_cifar10_train_stats(
         )
 
         for data, _ in loader:
-            channels_sum += torch.mean(data, dim=[0, 2, 3])
-            channels_squared_sum += torch.mean(data ** 2, dim=[0, 2, 3])
-            num_batches += 1
+            data64 = data.to(dtype=torch.float64)
+            b, _, h, w = data64.shape
+            pixels = b * h * w
+            channels_sum += data64.sum(dim=[0, 2, 3])
+            channels_squared_sum += (data64 ** 2).sum(dim=[0, 2, 3])
+            total_pixels += pixels
 
-        mean = channels_sum / num_batches
-        std = (channels_squared_sum / num_batches - mean ** 2) ** 0.5
+        mean = channels_sum / total_pixels
+        std = (channels_squared_sum / total_pixels - mean ** 2).clamp(min=0.0) ** 0.5
 
         mean_list = [float(round(m.item(), 4)) for m in mean]
         std_list = [float(round(s.item(), 4)) for s in std]
@@ -143,14 +146,18 @@ def get_cifar10_dataloaders(
     num_workers: int = 0,
     mean: Optional[List[float]] = None,
     std: Optional[List[float]] = None,
+    compute_stats: bool = False,
 ) -> Tuple[DataLoader, DataLoader, DataLoader, Dict[str, Any]]:
     """
     Constructs train, validation, and test DataLoaders for CIFAR-10.
     In smoke mode or when offline, utilizes synthetic subsets for fast testing without blocking.
     """
     if mean is None or std is None:
-        mean = [0.4914, 0.4822, 0.4465]
-        std = [0.2470, 0.2435, 0.2616]
+        if compute_stats and not smoke:
+            mean, std = compute_cifar10_train_stats(data_dir=data_dir, seed=seed, val_size=val_size)
+        else:
+            mean = [0.4914, 0.4822, 0.4465]
+            std = [0.2470, 0.2435, 0.2616]
 
     train_transform = transforms.Compose([
         transforms.RandomCrop(32, padding=4),
@@ -222,6 +229,9 @@ def get_cifar10_dataloaders(
     )
 
     sample_batch, sample_targets = next(iter(train_loader))
+    print(f"[CIFAR Data] Batch Shape: {sample_batch.shape}, Dtype: {sample_batch.dtype}")
+    print(f"[CIFAR Data] Targets Shape: {sample_targets.shape}, Dtype: {sample_targets.dtype}")
+    print(f"[CIFAR Data] Splits -> Train: {len(train_set)}, Val: {len(val_set)}, Test: {len(test_set)}")
 
     metadata = {
         "dataset": "CIFAR-10",
@@ -243,25 +253,40 @@ def plot_cifar_sample_grid(
     dataloader: DataLoader,
     save_path: str = "results/cifar_sample_grid.png",
     num_images: int = 16,
+    mean: Optional[List[float]] = None,
+    std: Optional[List[float]] = None,
 ) -> None:
+    """Plots and saves a grid of CIFAR-10 images with their class labels."""
     images, labels = next(iter(dataloader))
     images = images[:num_images]
     labels = labels[:num_images]
 
-    mean = torch.tensor([0.4914, 0.4822, 0.4465]).view(3, 1, 1)
-    std = torch.tensor([0.2470, 0.2435, 0.2616]).view(3, 1, 1)
-    unnorm_images = images * std + mean
+    mean_vals = mean if mean is not None else [0.4914, 0.4822, 0.4465]
+    std_vals = std if std is not None else [0.2470, 0.2435, 0.2616]
+    mean_t = torch.tensor(mean_vals).view(3, 1, 1)
+    std_t = torch.tensor(std_vals).view(3, 1, 1)
+    unnorm_images = images.cpu() * std_t + mean_t
     unnorm_images = torch.clamp(unnorm_images, 0.0, 1.0)
 
-    grid = torchvision.utils.make_grid(unnorm_images, nrow=4, padding=2)
-    np_grid = grid.numpy().transpose((1, 2, 0))
+    n_cols = 4
+    n_rows = max(1, int(np.ceil(len(unnorm_images) / n_cols)))
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(8, 2 * n_rows))
+    axes_flat = np.array(axes).reshape(-1)
 
-    plt.figure(figsize=(8, 8))
-    plt.imshow(np_grid)
-    plt.axis("off")
-    plt.title("CIFAR-10 Train Samples (Augmented: Crop+Flip)", fontsize=14)
+    for i, ax in enumerate(axes_flat):
+        if i < len(unnorm_images):
+            img_np = unnorm_images[i].numpy().transpose((1, 2, 0))
+            ax.imshow(img_np)
+            label_idx = int(labels[i].item() if isinstance(labels[i], torch.Tensor) else labels[i])
+            class_name = CIFAR10_CLASSES[label_idx] if 0 <= label_idx < len(CIFAR10_CLASSES) else str(label_idx)
+            ax.set_title(class_name, fontsize=10)
+        ax.axis("off")
 
-    os.makedirs(os.path.dirname(save_path), exist_ok=True)
+    plt.suptitle("CIFAR-10 Train Samples (Augmented: Crop+Flip)", fontsize=13)
+    plt.tight_layout()
+    save_dir = os.path.dirname(save_path)
+    if save_dir:
+        os.makedirs(save_dir, exist_ok=True)
     plt.savefig(save_path, bbox_inches="tight", dpi=150)
     plt.close()
     print(f"[CIFAR Data] Sample grid saved to {save_path}")

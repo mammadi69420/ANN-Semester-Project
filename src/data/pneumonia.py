@@ -118,6 +118,7 @@ def get_pneumonia_dataloaders(
     mean: Optional[float] = None,
     std: Optional[float] = None,
     use_sampler: bool = False,
+    compute_stats: bool = False,
 ) -> Tuple[DataLoader, DataLoader, DataLoader, Dict[str, Any]]:
     """
     Constructs train, validation, and test DataLoaders for PneumoniaMNIST.
@@ -137,7 +138,10 @@ def get_pneumonia_dataloaders(
         (train_loader, val_loader, test_loader, metadata_dict)
     """
     if mean is None or std is None:
-        mean, std = 0.5719, 0.1684
+        if compute_stats and not smoke:
+            mean, std = compute_pneumonia_train_stats(size=size, data_dir=data_dir)
+        else:
+            mean, std = 0.5719, 0.1684
 
     # Data Augmentation for training: slight random horizontal flip and rotation for chest X-rays
     train_transform = transforms.Compose([
@@ -191,7 +195,7 @@ def get_pneumonia_dataloaders(
     if use_sampler:
         # Weighted random sampler alternative
         labels = train_set.labels.squeeze() if hasattr(train_set, "labels") else [y for _, y in train_set]
-        sample_weights = [class_weights[int(label)].item() for label in labels]
+        sample_weights = [class_weights[int(np.asarray(label).item())].item() for label in labels]
         sampler = WeightedRandomSampler(sample_weights, num_samples=len(sample_weights), replacement=True)
         shuffle = False
 
@@ -244,6 +248,8 @@ def plot_pneumonia_sample_grid(
     dataloader: DataLoader,
     save_path: str = "results/pneumonia_sample_grid.png",
     num_images: int = 16,
+    mean: Optional[float] = None,
+    std: Optional[float] = None,
 ) -> None:
     """Plots and saves a grid of pediatric chest X-rays with class labels."""
     images, labels = next(iter(dataloader))
@@ -251,24 +257,30 @@ def plot_pneumonia_sample_grid(
     labels = labels[:num_images]
 
     # Un-normalize
-    mean = 0.5719
-    std = 0.1684
-    unnorm = images * std + mean
+    mean_val = mean if mean is not None else 0.5719
+    std_val = std if std is not None else 0.1684
+    unnorm = images.cpu() * std_val + mean_val
     unnorm = torch.clamp(unnorm, 0.0, 1.0)
 
-    fig, axes = plt.subplots(4, 4, figsize=(8, 8))
+    n_cols = 4
+    n_rows = max(1, int(np.ceil(len(images) / n_cols)))
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(8, 2 * n_rows))
     classes = ["Normal", "Pneumonia"]
 
-    for i, ax in enumerate(axes.flat):
+    for i, ax in enumerate(np.array(axes).reshape(-1)):
         if i < len(images):
-            img_np = unnorm[i, 0].cpu().numpy()
+            img_np = unnorm[i, 0].numpy()
             ax.imshow(img_np, cmap="gray")
             label_idx = int(labels[i].item() if isinstance(labels[i], torch.Tensor) else labels[i])
             ax.set_title(classes[label_idx], fontsize=10)
         ax.axis("off")
 
-    plt.suptitle("PneumoniaMNIST Sample Grid (64x64 Grayscale)", fontsize=13)
-    os.makedirs(os.path.dirname(save_path), exist_ok=True)
+    res = images.shape[2]
+    plt.suptitle(f"PneumoniaMNIST Sample Grid ({res}x{res} Grayscale)", fontsize=13)
+    plt.tight_layout()
+    save_dir = os.path.dirname(save_path)
+    if save_dir:
+        os.makedirs(save_dir, exist_ok=True)
     plt.savefig(save_path, bbox_inches="tight", dpi=150)
     plt.close()
     print(f"[Pneumonia Data] Sample grid saved to {save_path}")

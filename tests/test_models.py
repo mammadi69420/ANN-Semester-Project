@@ -26,6 +26,7 @@ from src.models.densenet import (
 )
 from src.models.resnet_cifar import resnet56_cifar
 from src.models.simple_cnn import SimpleCNN
+from src.models.pretrained import get_pretrained_densenet121
 
 
 def test_dense_layer_shapes_standard():
@@ -131,3 +132,50 @@ def test_resnet56_forward():
     out = model(x)
 
     assert out.shape == (2, 10), f"Expected (2, 10), got {out.shape}"
+
+
+def test_densenet121_custom_imagenet_stem():
+    """Verify DenseNet-121 custom implementation with ImageNet stem (small_input=False)."""
+    model = densenet121_custom(num_classes=1000, in_channels=3, small_input=False)
+    x = torch.randn(1, 3, 224, 224)
+    out = model(x)
+    assert out.shape == (1, 1000), f"Expected (1, 1000), got {out.shape}"
+
+
+def test_densenet_dropout_and_memory_efficient():
+    """Verify DenseNet supports dropout > 0 and memory_efficient gradient checkpointing."""
+    model = DenseNet(
+        growth_rate=12,
+        block_config=(2, 2, 2),
+        num_init_features=24,
+        bottleneck=True,
+        theta=0.5,
+        drop_rate=0.2,
+        in_channels=1,
+        num_classes=2,
+        small_input=True,
+        memory_efficient=True,
+    )
+    model.train()
+    x = torch.randn(2, 1, 64, 64, requires_grad=True)
+    out = model(x)
+    assert out.shape == (2, 2)
+    out.sum().backward()
+
+
+def test_pretrained_densenet121_shapes_and_freeze():
+    """Verify PretrainedDenseNet121 (weights=None for offline test) 1-ch adaptation, freeze, and 28x28 guard."""
+    model = get_pretrained_densenet121(
+        num_classes=2, in_channels=1, pretrained=False, resize_to_224=False, freeze_features=True
+    )
+    assert all(not p.requires_grad for p in model.features.parameters())
+    assert all(p.requires_grad for p in model.classifier.parameters())
+
+    model.unfreeze_backbone()
+    assert all(p.requires_grad for p in model.features.parameters())
+
+    x64 = torch.randn(2, 1, 64, 64)
+    assert model(x64).shape == (2, 2)
+
+    with pytest.raises(ValueError, match=">= 32x32"):
+        model(torch.randn(1, 1, 28, 28))

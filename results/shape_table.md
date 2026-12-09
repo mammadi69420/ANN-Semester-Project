@@ -33,7 +33,7 @@ Configuration: `growth_rate k = 12`, `layers_per_block = (12, 12, 12)`, `bottlen
 | denseblock2 | denselayer10 (H_l: BN->ReLU->3x3) | `(1, 268, 16, 16)` | `(1, 12, 16, 16)` | 268 | 12 | 16x16 |
 | denseblock2 | denselayer11 (H_l: BN->ReLU->3x3) | `(1, 280, 16, 16)` | `(1, 12, 16, 16)` | 280 | 12 | 16x16 |
 | denseblock2 | denselayer12 (H_l: BN->ReLU->3x3) | `(1, 292, 16, 16)` | `(1, 12, 16, 16)` | 292 | 12 | 16x16 |
-| denseblock2 | Full denseblock2 Concatenation | `(1, 160, 32, 32)` | `(1, 304, 16, 16)` | 160 | 304 | 16x16 |
+| denseblock2 | Full denseblock2 Concatenation | `(1, 160, 16, 16)` | `(1, 304, 16, 16)` | 160 | 304 | 16x16 |
 | transition2 | transition2 (BN->1x1 Conv->2x2 AvgPool) | `(1, 304, 16, 16)` | `(1, 304, 8, 8)` | 304 | 304 | 8x8 |
 | denseblock3 | denselayer1 (H_l: BN->ReLU->3x3) | `(1, 304, 8, 8)` | `(1, 12, 8, 8)` | 304 | 12 | 8x8 |
 | denseblock3 | denselayer2 (H_l: BN->ReLU->3x3) | `(1, 316, 8, 8)` | `(1, 12, 8, 8)` | 316 | 12 | 8x8 |
@@ -47,7 +47,7 @@ Configuration: `growth_rate k = 12`, `layers_per_block = (12, 12, 12)`, `bottlen
 | denseblock3 | denselayer10 (H_l: BN->ReLU->3x3) | `(1, 412, 8, 8)` | `(1, 12, 8, 8)` | 412 | 12 | 8x8 |
 | denseblock3 | denselayer11 (H_l: BN->ReLU->3x3) | `(1, 424, 8, 8)` | `(1, 12, 8, 8)` | 424 | 12 | 8x8 |
 | denseblock3 | denselayer12 (H_l: BN->ReLU->3x3) | `(1, 436, 8, 8)` | `(1, 12, 8, 8)` | 436 | 12 | 8x8 |
-| denseblock3 | Full denseblock3 Concatenation | `(1, 304, 32, 32)` | `(1, 448, 8, 8)` | 304 | 448 | 8x8 |
+| denseblock3 | Full denseblock3 Concatenation | `(1, 304, 8, 8)` | `(1, 448, 8, 8)` | 304 | 448 | 8x8 |
 | Pre-activation | norm_final | `(1, 448, 8, 8)` | `(1, 448, 8, 8)` | 448 | 448 | 8x8 |
 | Pre-activation | relu_final | `(1, 448, 8, 8)` | `(1, 448, 8, 8)` | 448 | 448 | 8x8 |
 | Head | Global Avg Pool + Flatten | `(1, 448, 8, 8)` | `(1, 448)` | 448 | 448 | 1x1 |

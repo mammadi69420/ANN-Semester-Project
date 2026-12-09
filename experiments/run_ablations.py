@@ -56,6 +56,7 @@ def parse_args():
         help="Ablation factor to evaluate",
     )
     parser.add_argument("--smoke", action="store_true", help="Run in smoke mode (tiny subset, 1-2 epochs)")
+    parser.add_argument("--epochs", type=int, default=None, help="Override reduced_epochs from config")
     parser.add_argument("--results-dir", type=str, default="results", help="Directory to save CSV and plots")
     parser.add_argument("--checkpoint-dir", type=str, default="checkpoints", help="Directory for model weights")
     return parser.parse_args()
@@ -246,7 +247,7 @@ def main():
     os.makedirs(args.results_dir, exist_ok=True)
     csv_path = os.path.join(args.results_dir, "ablations.csv")
 
-    epochs = 2 if args.smoke else config["ablation"].get("reduced_epochs", 30)
+    epochs = 2 if args.smoke else (args.epochs if args.epochs is not None else config["ablation"].get("reduced_epochs", 30))
     seed = config.get("seed", 42)
 
     rows: List[Dict[str, Any]] = []
@@ -316,9 +317,56 @@ def main():
             )
             rows.append(r)
 
+    # -------------------------------------------------------------
+    # 6. Clinical Threshold on PneumoniaMNIST: 0.50 vs Calibrated (Aiman Aslam)
+    # -------------------------------------------------------------
+    if args.factor in ("all", "threshold"):
+        print("\n--- Running Ablation 6: Clinical Threshold (0.50 vs >=95% Sensitivity) ---")
+        set_seed(seed)
+        p_train, p_val, p_test, p_meta = get_pneumonia_dataloaders(size=64, smoke=args.smoke)
+        t_model = DenseNet(
+            growth_rate=12, block_config=(6, 6, 6), num_init_features=24,
+            bottleneck=True, theta=0.5, in_channels=1, num_classes=2, small_input=True,
+        ).to(device)
+        t_crit = nn.CrossEntropyLoss(weight=p_meta["class_weights"].to(device))
+        t_opt = optim.SGD(t_model.parameters(), lr=0.001, momentum=0.9, weight_decay=1e-4)
+        t_sched = optim.lr_scheduler.CosineAnnealingLR(t_opt, T_max=epochs)
+        t_start = time.time()
+        t_model, _ = train_model(
+            model=t_model, train_loader=p_train, val_loader=p_val, criterion=t_crit,
+            optimizer=t_opt, scheduler=t_sched, epochs=epochs, device=device,
+            experiment_name="ablation_threshold_pneumonia64", checkpoint_dir=args.checkpoint_dir,
+            results_dir=args.results_dir, is_binary=True, primary_metric="auc",
+        )
+        t_elapsed = round(time.time() - t_start, 1)
+        t_model.eval()
+        val_p, val_y = [], []
+        with torch.no_grad():
+            for x, y in p_val:
+                val_p.extend(torch.softmax(t_model(x.to(device)), dim=1)[:, 1].cpu().numpy().tolist())
+                val_y.extend((y.squeeze(-1) if y.dim() > 1 else y).numpy().tolist())
+        cal_t, _, _ = calibrate_threshold_for_sensitivity(np.array(val_y), np.array(val_p), target_sensitivity=0.95)
+        for label_name, thr in [("default_0.50", 0.50), (f"calibrated_{cal_t:.2f}", cal_t)]:
+            v_res = evaluate(t_model, p_val, t_crit, device, is_binary=True, threshold=thr)
+            te_res = evaluate(t_model, p_test, t_crit, device, is_binary=True, threshold=thr)
+            rows.append({
+                "factor": "threshold",
+                "value": label_name,
+                "dataset": "PneumoniaMNIST",
+                "params": t_model.count_parameters(),
+                "val_metric": round(v_res["sensitivity"], 4),
+                "test_metric": round(te_res["sensitivity"], 4),
+                "epochs": epochs,
+                "seed": seed,
+                "train_time": t_elapsed,
+            })
+
     # Compile master DataFrame
     df_new = pd.DataFrame(rows)
-    if os.path.exists(csv_path):
+    if args.factor == "all":
+        # Fresh consolidated table when running the entire suite
+        df_combined = df_new
+    elif os.path.exists(csv_path):
         try:
             df_existing = pd.read_csv(csv_path)
             df_combined = pd.concat([df_existing, df_new], ignore_index=True).drop_duplicates(
