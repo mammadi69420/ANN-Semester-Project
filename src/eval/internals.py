@@ -27,6 +27,49 @@ def _fig_to_pil(fig: plt.Figure) -> Image.Image:
     return Image.fromarray(rgb)
 
 
+def _find_dense_block(model: nn.Module, block_idx: int) -> Optional[nn.Module]:
+    """Returns the custom _DenseBlock named denseblock{block_idx}, or None if absent."""
+    block_name = f"denseblock{block_idx}"
+    features_mod = getattr(model, "features", model)
+    for name, m in features_mod.named_children():
+        if name == block_name and hasattr(m, "growth_rate"):
+            return m
+    return None
+
+
+def compute_feature_reuse_matrix(model: nn.Module, block_idx: int = 1) -> Optional[np.ndarray]:
+    """
+    Numeric form of Figure 5 (Huang et al., CVPR 2017) for one dense block.
+
+    Entry [l, s] is the mean absolute weight that target layer l+1 assigns to the feature
+    maps supplied by source s (s = 0 is the block input, s = j is the output of layer j).
+    Entries with s > l are NaN: a layer cannot read from layers that come after it.
+    Returns None when the model has no custom dense block with that index.
+    """
+    block = _find_dense_block(model, block_idx)
+    if block is None:
+        return None
+
+    num_layers = block.num_layers
+    growth_rate = block.growth_rate
+    in_channels = block.in_channels
+    matrix = np.full((num_layers, num_layers), np.nan)
+
+    with torch.no_grad():
+        for l_idx, (_, layer) in enumerate(block.items()):
+            # conv1 is the first convolution that reads the concatenated input
+            # (the 1x1 bottleneck in DenseNet-B, the 3x3 conv otherwise).
+            conv_weight = layer.conv1.weight.abs().cpu().numpy()  # (C_out, C_in, K, K)
+            avg_per_channel = np.mean(conv_weight, axis=(0, 2, 3))
+
+            matrix[l_idx, 0] = np.mean(avg_per_channel[:in_channels])
+            for j in range(1, l_idx + 1):
+                start_c = in_channels + (j - 1) * growth_rate
+                end_c = in_channels + j * growth_rate
+                matrix[l_idx, j] = np.mean(avg_per_channel[start_c:end_c])
+    return matrix
+
+
 def generate_feature_reuse_heatmap(
     model: nn.Module,
     block_idx: int = 1,
@@ -98,6 +141,55 @@ def generate_feature_reuse_heatmap(
         fig.savefig(save_path, bbox_inches="tight", dpi=150)
 
     return _fig_to_pil(fig)
+
+
+def find_gradcam_target(model: nn.Module) -> nn.Module:
+    """Picks the last convolutional stage of a model: the final dense block or residual stage."""
+    features_mod = getattr(model, "features", model)
+    for name, module in reversed(list(features_mod.named_children())):
+        if "denseblock" in name or isinstance(module, nn.Conv2d) or "layer" in name:
+            return module
+    children = list(features_mod.children())
+    return children[-1] if children else model
+
+
+def compute_gradcam_map(
+    model: nn.Module,
+    input_tensor: torch.Tensor,
+    target_class: int,
+) -> np.ndarray:
+    """
+    Raw Grad-CAM map for one image, at the resolution of the last convolutional stage.
+
+    Grad-CAM (Selvaraju et al., ICCV 2017): weight each feature map A_k of the target stage by
+    the spatial mean of d(score_c)/d(A_k), sum over k, keep the positive part.
+    Returns a 2D float array scaled to [0, 1] (all zeros if the class has no positive evidence).
+    """
+    was_training = model.training
+    model.eval()
+    target_module = find_gradcam_target(model)
+    captured = {}
+
+    def forward_hook(module, inp, out):
+        captured["act"] = out
+
+    handle = target_module.register_forward_hook(forward_hook)
+    try:
+        with torch.enable_grad():
+            logits = model(input_tensor)
+            score = logits[0, target_class]
+            grads = torch.autograd.grad(score, captured["act"])[0]
+        act = captured["act"].detach()
+        weights = grads.mean(dim=(2, 3), keepdim=True)
+        cam = F.relu((weights * act).sum(dim=1))[0]
+        cam = cam - cam.min()
+        peak = cam.max()
+        if peak > 0:
+            cam = cam / peak
+        return cam.cpu().numpy()
+    finally:
+        handle.remove()
+        model.train(was_training)
 
 
 def compute_gradcam(

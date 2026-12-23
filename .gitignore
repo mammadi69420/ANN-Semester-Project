@@ -24,3 +24,19 @@ medmnist/
 !results/*.csv
 !results/*.png
 !results/*.md
+
+# Slim, weights-only exports that let the Streamlit/Gradio demo run from a fresh clone
+!app/weights/*.pt
+
+# Local tool state
+.claude/
+
+# Training logs of local runs
+logs/
+
+# Microsoft Office temporary lock files
+~$*
+*.tmp
+
+# Separated GitHub-ready export folder
+github_upload/

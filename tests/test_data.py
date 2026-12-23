@@ -9,10 +9,17 @@ Tests:
 4. Determinism of seeded random splits (seed=42).
 """
 
+from pathlib import Path
+
+import numpy as np
 import pytest
 import torch
-from src.data.cifar import get_cifar10_dataloaders
-from src.data.pneumonia import get_pneumonia_dataloaders
+from src.data.cifar import CIFAR10_TRAIN_MEAN, CIFAR10_TRAIN_STD, get_cifar10_dataloaders
+from src.data.pneumonia import PNEUMONIA_TRAIN_STATS, get_pneumonia_dataloaders
+
+DATA_CACHE = Path(__file__).resolve().parent.parent / "data_cache"
+# The stored statistics are rounded to four decimals
+ROUNDING = 6e-5
 
 
 def test_cifar10_smoke_batch_shape():
@@ -29,18 +36,30 @@ def test_cifar10_smoke_batch_shape():
 
 def test_cifar10_no_data_leakage():
     """
-    Verify that train normalization stats differ from overall dataset and
-    are strictly isolated from test / val sets.
+    The loaders normalise with the statistics of the 45,000-image training split only.
+    When CIFAR-10 is on disk the stored constants are recomputed here from the raw pixels,
+    independently of src/data/cifar.py.
     """
-    expected_train_mean = [0.4914, 0.4822, 0.4465]
-    expected_train_std = [0.2470, 0.2435, 0.2616]
-
     _, _, _, meta = get_cifar10_dataloaders(smoke=True)
+    assert meta["mean"] == CIFAR10_TRAIN_MEAN
+    assert meta["std"] == CIFAR10_TRAIN_STD
 
-    assert meta["mean"] == expected_train_mean
-    assert meta["std"] == expected_train_std
-    assert all(0.4 < m < 0.6 for m in meta["mean"])
-    assert all(0.2 < s < 0.3 for s in meta["std"])
+    if not (DATA_CACHE / "cifar-10-batches-py").is_dir():
+        pytest.skip("CIFAR-10 is not in data_cache/, so the stored statistics were not recomputed")
+
+    import torchvision
+
+    raw = torchvision.datasets.CIFAR10(root=str(DATA_CACHE), train=True, download=False)
+    pixels = raw.data.astype(np.float64) / 255.0  # (50000, 32, 32, 3)
+    generator = torch.Generator().manual_seed(42)
+    train_part, val_part = torch.utils.data.random_split(range(len(raw)), [45000, 5000], generator=generator)
+    assert not set(train_part.indices) & set(val_part.indices)
+
+    train_pixels = pixels[np.asarray(train_part.indices)]
+    assert np.allclose(train_pixels.mean(axis=(0, 1, 2)), CIFAR10_TRAIN_MEAN, atol=ROUNDING)
+    assert np.allclose(train_pixels.std(axis=(0, 1, 2)), CIFAR10_TRAIN_STD, atol=ROUNDING)
+    # The statistics of all 50,000 images would include the validation split: they must differ
+    assert not np.allclose(pixels.mean(axis=(0, 1, 2)), CIFAR10_TRAIN_MEAN, atol=ROUNDING)
 
 
 def test_pneumonia_smoke_batch_shape():
@@ -58,9 +77,25 @@ def test_pneumonia_smoke_batch_shape():
 
 
 def test_pneumonia_train_stats_values():
-    """Verify PneumoniaMNIST train-only normalization stats values."""
-    # Expected empirical train-only stats
-    expected_mean = 0.5719
-    expected_std = 0.1684
-    assert 0.5 < expected_mean < 0.65
-    assert 0.1 < expected_std < 0.25
+    """
+    Each resolution is normalised with the statistics of its own 4,708 training images.
+    Every file found in data_cache/ is checked against the stored value for its size.
+    """
+    for size, (mean, std) in PNEUMONIA_TRAIN_STATS.items():
+        _, _, _, meta = get_pneumonia_dataloaders(smoke=True, batch_size=8, size=size)
+        assert (meta["mean"], meta["std"]) == (mean, std)
+
+    checked = 0
+    for size, (mean, std) in PNEUMONIA_TRAIN_STATS.items():
+        path = DATA_CACHE / ("pneumoniamnist.npz" if size == 28 else f"pneumoniamnist_{size}.npz")
+        if not path.exists():
+            continue
+        with np.load(path) as npz:
+            train = npz["train_images"].astype(np.float64) / 255.0
+        assert train.shape == (4708, size, size)
+        assert abs(float(train.mean()) - mean) < ROUNDING
+        assert abs(float(train.std()) - std) < ROUNDING
+        checked += 1
+    if checked == 0:
+        pytest.skip("No PneumoniaMNIST file in data_cache/, so the stored statistics were not recomputed")
+

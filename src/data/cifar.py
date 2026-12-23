@@ -9,7 +9,8 @@ Dataset Setup:
     - Official test set: 10,000 images.
     - Normalization: Per-channel mean and std computed STRICTLY on the 45,000 training split
       to guarantee ZERO data leakage into validation or testing.
-      Expected approx: mean=[0.4914, 0.4822, 0.4465], std=[0.2470, 0.2435, 0.2616].
+      Values for that split: mean=[0.4917, 0.4823, 0.4467], std=[0.2471, 0.2435, 0.2616]
+      (CIFAR10_TRAIN_MEAN / CIFAR10_TRAIN_STD below).
     - Data Augmentation (CIFAR-10+):
       * Random crop with 4-pixel reflection/zero padding (size 32x32)
       * Random horizontal flip (p=0.5)
@@ -30,6 +31,14 @@ CIFAR10_CLASSES = [
     "airplane", "automobile", "bird", "cat", "deer",
     "dog", "frog", "horse", "ship", "truck"
 ]
+
+# Per-channel statistics of the 45,000-image training split (seed 42, 5,000 images held out for
+# validation), exactly as compute_cifar10_train_stats() returns them. They are stored so that a run
+# does not have to recompute them; tests/test_data.py recomputes them when CIFAR-10 is on disk.
+# The widely copied [0.4914, 0.4822, 0.4465] / [0.2470, 0.2435, 0.2616] are the statistics of all
+# 50,000 training images, which would include our 5,000 validation images.
+CIFAR10_TRAIN_MEAN = [0.4917, 0.4823, 0.4467]
+CIFAR10_TRAIN_STD = [0.2471, 0.2435, 0.2616]
 
 
 class SyntheticCIFAR10Dataset(Dataset):
@@ -132,8 +141,8 @@ def compute_cifar10_train_stats(
         std_list = [float(round(s.item(), 4)) for s in std]
         return mean_list, std_list
     except Exception as e:
-        print(f"[CIFAR Data] Note: Using empirical training split stats ({e}).")
-        return [0.4914, 0.4822, 0.4465], [0.2470, 0.2435, 0.2616]
+        print(f"[CIFAR Data] Note: Using the stored training-split stats ({e}).")
+        return list(CIFAR10_TRAIN_MEAN), list(CIFAR10_TRAIN_STD)
 
 
 def get_cifar10_dataloaders(
@@ -153,11 +162,14 @@ def get_cifar10_dataloaders(
     In smoke mode or when offline, utilizes synthetic subsets for fast testing without blocking.
     """
     if mean is None or std is None:
-        if compute_stats and not smoke:
+        # The stored constants describe one specific split. Any other seed or hold-out size is a
+        # different training set, so its statistics are computed instead of assumed.
+        stored_split = seed == 42 and val_size == 5000
+        if not smoke and (compute_stats or not stored_split):
             mean, std = compute_cifar10_train_stats(data_dir=data_dir, seed=seed, val_size=val_size)
         else:
-            mean = [0.4914, 0.4822, 0.4465]
-            std = [0.2470, 0.2435, 0.2616]
+            mean = list(CIFAR10_TRAIN_MEAN)
+            std = list(CIFAR10_TRAIN_STD)
 
     train_transform = transforms.Compose([
         transforms.RandomCrop(32, padding=4),
@@ -200,35 +212,47 @@ def get_cifar10_dataloaders(
             val_set = TransformedSubset(Subset(raw_train, val_indices.indices), transform=eval_transform)
             test_set = TransformedSubset(test_dataset_raw, transform=eval_transform)
     except Exception as e:
-        # Fallback to synthetic dataset if offline / download fails
+        # Synthetic data is only acceptable for smoke tests. A real run must never train on it
+        # silently and then report the numbers as CIFAR-10 results.
+        if not smoke:
+            raise RuntimeError(
+                f"CIFAR-10 could not be loaded from '{data_dir}' ({e}). Refusing to fall back to "
+                "synthetic data outside --smoke mode."
+            ) from e
         print(f"[CIFAR Data] Note: Falling back to synthetic dataset ({e}).")
         train_set = SyntheticCIFAR10Dataset(num_samples=smoke_samples if smoke else 500, split="train", transform=train_transform)
         val_set = SyntheticCIFAR10Dataset(num_samples=min(64, smoke_samples), split="val", transform=eval_transform)
         test_set = SyntheticCIFAR10Dataset(num_samples=min(64, smoke_samples), split="test", transform=eval_transform)
 
+    # Only the augmented train split benefits from worker processes; the eval splits are
+    # a plain ToTensor+Normalize and stay in the main process. persistent_workers keeps the
+    # workers alive between epochs (process start-up is expensive on Windows).
     train_loader = DataLoader(
         train_set,
         batch_size=batch_size,
         shuffle=True,
         num_workers=num_workers,
         pin_memory=torch.cuda.is_available(),
+        persistent_workers=num_workers > 0,
     )
     val_loader = DataLoader(
         val_set,
         batch_size=batch_size,
         shuffle=False,
-        num_workers=num_workers,
+        num_workers=0,
         pin_memory=torch.cuda.is_available(),
     )
     test_loader = DataLoader(
         test_set,
         batch_size=batch_size,
         shuffle=False,
-        num_workers=num_workers,
+        num_workers=0,
         pin_memory=torch.cuda.is_available(),
     )
 
-    sample_batch, sample_targets = next(iter(train_loader))
+    # Peek at one batch for the shape/dtype checklist using a worker-free loader, so the
+    # shuffled order of the real train_loader is not consumed before training starts.
+    sample_batch, sample_targets = next(iter(DataLoader(train_set, batch_size=batch_size, shuffle=False)))
     print(f"[CIFAR Data] Batch Shape: {sample_batch.shape}, Dtype: {sample_batch.dtype}")
     print(f"[CIFAR Data] Targets Shape: {sample_targets.shape}, Dtype: {sample_targets.dtype}")
     print(f"[CIFAR Data] Splits -> Train: {len(train_set)}, Val: {len(val_set)}, Test: {len(test_set)}")
@@ -261,8 +285,8 @@ def plot_cifar_sample_grid(
     images = images[:num_images]
     labels = labels[:num_images]
 
-    mean_vals = mean if mean is not None else [0.4914, 0.4822, 0.4465]
-    std_vals = std if std is not None else [0.2470, 0.2435, 0.2616]
+    mean_vals = mean if mean is not None else CIFAR10_TRAIN_MEAN
+    std_vals = std if std is not None else CIFAR10_TRAIN_STD
     mean_t = torch.tensor(mean_vals).view(3, 1, 1)
     std_t = torch.tensor(std_vals).view(3, 1, 1)
     unnorm_images = images.cpu() * std_t + mean_t

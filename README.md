@@ -1,7 +1,7 @@
 # CS-320 Project P03: Densely Connected Convolutional Networks (DenseNet)
 **Course:** CS-320: Artificial Neural Networks & Deep Learning (Fall 2026)  
 **Paper Reference:** Gao Huang, Zhuang Liu, Laurens van der Maaten, Kilian Q. Weinberger. *"Densely Connected Convolutional Networks"*, CVPR 2017 (Best Paper Award).  
-**Target Environments:** Google Colab (Free T4 GPU with AMP) & Local Development (CPU `--smoke` mode).
+**Target Environments:** a local CUDA GPU or Google Colab (T4) with AMP for training; CPU for `--smoke` runs, the tests and the Streamlit app.
 
 ---
 
@@ -82,13 +82,23 @@ ANN-SEM-Project/
 │   ├── run_pneumonia.py           # Medical benchmark (Simple CNN, Custom DenseNet, DenseNet-121)
 │   └── run_ablations.py           # OFAT ablation suite writing to results/ablations.csv
 ├── app/
-│   └── gradio_demo.py             # Web UI with Figure 5 feature reuse heatmap & Grad-CAM
+│   ├── streamlit_app.py           # Streamlit entry point (7 pages, see Section 8)
+│   ├── core/                      # Model registry, inference, Grad-CAM, charts, results readers
+│   ├── views/                     # One file per page of the Streamlit app
+│   ├── weights/                   # Slim weights + manifest.json written by scripts/export_demo_assets.py
+│   ├── samples/                   # Small gallery of held-out test images for the live demo
+│   └── gradio_demo.py             # Gradio UI with Figure 5 feature reuse heatmap & Grad-CAM
+├── scripts/
+│   ├── export_demo_assets.py      # Checkpoints -> app/weights, test images -> app/samples
+│   ├── run_sanity_report.py       # Sanity checks on real data -> results/sanity_checks.csv
+│   └── populate_report.py         # results/*.csv -> docs/final_report.md (tables and analysis)
 ├── notebooks/
 │   └── CS320_P03_DenseNet.ipynb   # Top-to-bottom Colab notebook (Sections 0-10)
 ├── docs/
 │   ├── architecture_onepager.md       # Detailed reference diagram, formulas, 3 self-check questions
 │   ├── architecture_onepager_1page.md # Strict 1-page printable architecture summary + PDF
-│   ├── report_draft.md                # 5–6 page project report template (populate via scripts/populate_report.py)
+│   ├── report_draft.md                # Report template with {{PLACEHOLDERS}} for everything that depends on results
+│   ├── final_report.md                # Generated from the template and results/ by scripts/populate_report.py
 │   ├── presentation_slides.md         # 10-min talk + 5-min live demo script
 │   ├── bug_diary.md                   # Real debugging log (academic integrity compliant)
 │   └── viva_prep.md                   # Viva preparation walkthrough & 15 examination questions
@@ -96,8 +106,10 @@ ANN-SEM-Project/
 │   ├── test_models.py             # Unit tests for all model forward passes and shapes
 │   ├── test_param_count.py        # Parameter count verification tests
 │   ├── test_data.py               # Data split isolation and normalization leak tests
-│   └── test_sanity.py             # Sanity engine verification tests
-└── results/
+│   ├── test_sanity.py             # Sanity engine verification tests
+│   ├── test_eval_and_engine.py    # Metrics, calibration and training-engine tests
+│   └── test_app_core.py           # Streamlit app core: shape trace, inference, Grad-CAM, threshold metrics
+└── results/                       # CSV tables, training histories and figures written by the experiments
     └── shape_table.md             # Complete 47-layer tensor shape trace
 ```
 
@@ -120,8 +132,18 @@ pip install -r requirements.txt
 pytest tests/ -v
 ```
 
-### Option B: Google Colab Setup (GPU Full Runs)
-Open [notebooks/CS320_P03_DenseNet.ipynb](file:///notebooks/CS320_P03_DenseNet.ipynb) directly in Google Colab:
+### Option B: Local GPU (how the committed results were produced)
+```bash
+python -m venv .venv
+.venv\Scripts\activate            # Linux/macOS: source .venv/bin/activate
+# Install the CUDA build of PyTorch first (pick the index that matches your driver)
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+pip install -r requirements.txt
+```
+The experiment scripts take `--num-workers N` for the training DataLoader and write everything to `results/` and `checkpoints/`.
+
+### Option C: Google Colab Setup (GPU Full Runs)
+Open [notebooks/CS320_P03_DenseNet.ipynb](notebooks/CS320_P03_DenseNet.ipynb) directly in Google Colab:
 1. Navigate to **Runtime > Change runtime type** and select **T4 GPU**.
 2. Run Section 0 to mount Google Drive and install requirements.
 3. Checkpoints are automatically saved to `/content/drive/MyDrive/cs320_checkpoints/`.
@@ -158,7 +180,15 @@ python -m experiments.run_ablations --factor growth_rate --smoke
 python -m experiments.run_ablations --factor all --epochs 20
 ```
 
-### 4. Interactive Gradio Demo
+A real (non `--smoke`) run stops with an error if a dataset cannot be loaded; it never falls back to synthetic data.
+
+### 4. Final Report
+```bash
+python scripts/run_sanity_report.py     # sanity checks on real data -> results/sanity_checks.csv
+python scripts/populate_report.py       # results/*.csv -> docs/final_report.md
+```
+
+### 5. Interactive Gradio Demo
 ```bash
 # Launch interactive web interface locally or in Colab
 python -m app.gradio_demo --share
@@ -166,7 +196,78 @@ python -m app.gradio_demo --share
 
 ---
 
-## 7. Diagnostic Sanity Suite
+## 7. Results
+
+<!-- RESULTS:START -->
+_Generated from `results/*.csv` by `scripts/populate_report.py`. Do not edit this block by hand._
+
+### CIFAR-10+ reproduction (10,000 test images)
+
+| Model | Parameters (ours) | Parameters (paper) | Epochs (ours / paper) | Test error, ours (%) | Test error, paper (%) | Gap (pts) | Best val. accuracy (%) | Training time (min) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| DenseNet-40 (k=12) | 1,019,722 | 1.0M | 40 / 300 | 8.38 | 5.24 | +3.14 | 92.42 | 22 |
+| DenseNet-BC-100 (k=12) | 769,162 | 0.8M | 40 / 300 | 7.84 | 4.51 | +3.33 | 92.88 | 35 |
+| ResNet-56 | 855,770 | 0.85M | 40 / 300 | 8.63 | 6.97 | +1.66 | 91.52 | 14 |
+
+### PneumoniaMNIST, 64×64 (624 test images)
+
+τ is the decision threshold chosen on the validation split for at least 95% sensitivity.
+
+| Model | Parameters | Epochs | ROC-AUC | Threshold τ | Sens. at τ | Spec. at τ | Acc. at τ | F1 at τ | Sens. at 0.5 | Spec. at 0.5 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Simple CNN (baseline) | 234,034 | 30 | 0.9674 | 0.820 | 0.977 | 0.778 | 0.902 | 0.926 | 0.990 | 0.603 |
+| DenseNet-BC (k=12), ours, from scratch | 174,626 | 30 | 0.9345 | 0.373 | 0.967 | 0.637 | 0.843 | 0.885 | 0.941 | 0.731 |
+| DenseNet-121, ImageNet-pretrained, fine-tuned | 6,949,634 | 30 | 0.9795 | 0.785 | 0.969 | 0.859 | 0.928 | 0.944 | 0.990 | 0.812 |
+
+### Ablations, one factor at a time
+
+| Factor | Setting | Dataset | Parameters | Metric | Validation | Test | Epochs | Note |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Growth rate k | 8 | CIFAR-10 | 79,850 | test accuracy (%) | 86.22 | 85.82 | 20 |  |
+| Growth rate k | 12 (baseline) | CIFAR-10 | 176,122 | test accuracy (%) | 88.16 | 87.69 | 20 |  |
+| Growth rate k | 24 | CIFAR-10 | 690,346 | test accuracy (%) | 90.38 | 90.23 | 20 |  |
+| Bottleneck | bottleneck_on (baseline) | CIFAR-10 | 176,122 | test accuracy (%) | 88.16 | 87.69 | 20 |  |
+| Bottleneck | bottleneck_off | CIFAR-10 | 578,090 | test accuracy (%) | 89.68 | 89.49 | 20 |  |
+| Compression θ | 0.5 (baseline) | CIFAR-10 | 176,122 | test accuracy (%) | 88.16 | 87.69 | 20 |  |
+| Compression θ | 1.0 | CIFAR-10 | 249,946 | test accuracy (%) | 89.04 | 89.06 | 20 |  |
+| Input resolution | 28x28 | PneumoniaMNIST | 174,626 | test ROC-AUC | 0.9772 | 0.9508 | 20 |  |
+| Input resolution | 64x64 (baseline) | PneumoniaMNIST | 174,626 | test ROC-AUC | 0.9628 | 0.9272 | 20 |  |
+| Input resolution | 128x128 | PneumoniaMNIST | 174,626 | test ROC-AUC | 0.9595 | 0.9229 | 20 |  |
+| Dropout p | 0.0 (baseline) | CIFAR-10 | 176,122 | test accuracy (%) | 88.16 | 87.69 | 20 |  |
+| Dropout p | 0.2 | CIFAR-10 | 176,122 | test accuracy (%) | 86.18 | 85.69 | 20 |  |
+| Decision threshold | default_0.50 (baseline) | PneumoniaMNIST | 174,626 | test sensitivity | 0.8972 | 0.9179 | 20 | threshold 0.5000; test specificity 0.6795 |
+| Decision threshold | calibrated_0.28 | PneumoniaMNIST | 174,626 | test sensitivity | 0.9537 | 0.9615 | 20 | threshold 0.2777; test specificity 0.5385 |
+
+Every row is one training run with seed 42. The analysis, the calibration results and the limitations are in [`docs/final_report.md`](docs/final_report.md).
+<!-- RESULTS:END -->
+
+---
+
+## 8. Streamlit App: DenseNet Explorer
+
+```bash
+streamlit run app/streamlit_app.py
+```
+The app runs on a CPU. It reads the trained weights from `app/weights/`, a small gallery of held-out test images from `app/samples/`, and every table and curve from `results/`, so it works from a fresh clone without retraining. After new training runs, refresh those assets with:
+```bash
+python scripts/export_demo_assets.py
+```
+
+| Page | What it shows |
+|---|---|
+| **Overview** | The idea of the paper in one screen and the headline numbers of this study |
+| **Live prediction** | Classify a test image or an upload; for chest X-rays, move the decision threshold; Grad-CAM, the Figure 5 feature-reuse map and the tensor shapes for that image |
+| **Architecture explorer** | Change k, depth, bottleneck and θ; every tensor shape and parameter count is recomputed and checked against the hand formula |
+| **CIFAR-10 reproduction** | Our test error beside the paper's, training curves, per-class errors, confusion matrix |
+| **PneumoniaMNIST** | The three-model benchmark, an interactive sensitivity/specificity threshold explorer, calibration before and after temperature scaling |
+| **Ablations** | Six one-factor-at-a-time studies against the fixed baseline |
+| **Sanity checks** | ln(C) first loss, gradient flow and overfit-one-batch, run live on a fresh network |
+
+The app is a coursework demo on public benchmarks. It is not a diagnostic tool.
+
+---
+
+## 9. Diagnostic Sanity Suite
 
 Run Karpathy-style pre-flight sanity checks before training:
 ```bash
@@ -176,15 +277,18 @@ python -m src.utils.param_count
 # 2. Layer Shape Verification
 python -m src.utils.shape_checks
 
-# 3. Learning Rate Range Finder
+# 3. Learning Rate Range Finder (writes results/lr_range_test.png and .csv)
 python -m src.train.lr_range_test --dataset cifar10 --model densenet40
+
+# 4. ln(C) loss, gradient flow and overfit-one-batch on real data, for every model
+python scripts/run_sanity_report.py
 ```
 
 ---
 
-## 8. Academic Integrity & Transparency
+## 10. Academic Integrity & Transparency
 
-- **AI Usage:** Scaffolding generation by AI assistant is disclosed in [AI_USE.md](file:///AI_USE.md).
-- **Commit History:** Per-member authorship mapping is defined in [COMMIT_PLAN.md](file:///COMMIT_PLAN.md).
-- **Data Attribution:** CIFAR-10 and MedMNIST PneumoniaMNIST licensing and citations are in [LICENSE_AND_DATA.md](file:///LICENSE_AND_DATA.md).
-- **Bug Diary:** Real errors and resolutions encountered during runs are documented in [docs/bug_diary.md](file:///docs/bug_diary.md).
+- **AI Usage:** Both uses of AI assistance (initial scaffolding; a later review, Streamlit app and training session with Claude Code) are disclosed in [AI_USE.md](AI_USE.md).
+- **Commit History:** Per-member authorship mapping is defined in [COMMIT_PLAN.md](COMMIT_PLAN.md).
+- **Data Attribution:** CIFAR-10 and MedMNIST PneumoniaMNIST licensing and citations are in [LICENSE_AND_DATA.md](LICENSE_AND_DATA.md).
+- **Bug Diary:** Real errors and resolutions encountered during runs are documented in [docs/bug_diary.md](docs/bug_diary.md).

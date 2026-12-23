@@ -27,8 +27,8 @@
 
 ### 2. Muhammad Wajahat — Data & Pipeline Lead
 * **Primary Code Ownership:**
-  - `src/data/cifar.py`: 45k train / 5k val / 10k test split (seed=42), train-only normalization stats ([0.4914, 0.4822, 0.4465], [0.2470, 0.2435, 0.2616]), RandomCrop + HorizontalFlip.
-  - `src/data/pneumonia.py`: MedMNIST PneumoniaMNIST loader ($64\times 64$, 28, 128), train-only stats (0.5719, 0.1684), class imbalance weights.
+  - `src/data/cifar.py`: 45k train / 5k val / 10k test split (seed=42), train-only normalization stats ([0.4917, 0.4823, 0.4467], [0.2471, 0.2435, 0.2616]; the textbook 0.4914 / 0.4822 / 0.4465 are for all 50k images), RandomCrop + HorizontalFlip.
+  - `src/data/pneumonia.py`: MedMNIST PneumoniaMNIST loader ($64\times 64$, 28, 128), train-only stats per resolution (64×64: 0.5717, 0.1741; 28×28: 0.5719, 0.1684), class imbalance weights.
   - `src/models/transition.py`: `_Transition` layer (BN $\rightarrow 1\times 1$ Conv $\rightarrow 2\times 2$ AvgPool, $\lfloor \theta \cdot m \rfloor$ compression).
   - `src/eval/metrics.py`: Classification accuracy, ROC-AUC, Sensitivity, Specificity, F1-score, Confusion Matrix generation.
 * **Ablations Assigned:**

@@ -1,0 +1,212 @@
+{
+  "models": [
+    {
+      "id": "cifar10_densenet40",
+      "dataset": "cifar10",
+      "label": "DenseNet-40 (k=12), ours",
+      "arch": "densenet",
+      "kwargs": {
+        "growth_rate": 12,
+        "block_config": [
+          12,
+          12,
+          12
+        ],
+        "num_init_features": 16,
+        "bottleneck": false,
+        "theta": 1.0,
+        "in_channels": 3,
+        "num_classes": 10,
+        "small_input": true
+      },
+      "weights": "cifar10_densenet40.pt",
+      "params": 1019722,
+      "epochs": 40,
+      "metrics": {
+        "test_acc": 91.62,
+        "test_err": 8.38,
+        "paper_err": 5.24
+      },
+      "mean": [
+        0.4917,
+        0.4823,
+        0.4467
+      ],
+      "std": [
+        0.2471,
+        0.2435,
+        0.2616
+      ],
+      "input_size": 32,
+      "source_checkpoint": "cifar10_densenet40_40ep_best_val.pt"
+    },
+    {
+      "id": "cifar10_densenet_bc_100",
+      "dataset": "cifar10",
+      "label": "DenseNet-BC-100 (k=12), ours",
+      "arch": "densenet",
+      "kwargs": {
+        "growth_rate": 12,
+        "block_config": [
+          16,
+          16,
+          16
+        ],
+        "num_init_features": 24,
+        "bottleneck": true,
+        "theta": 0.5,
+        "in_channels": 3,
+        "num_classes": 10,
+        "small_input": true
+      },
+      "weights": "cifar10_densenet_bc_100.pt",
+      "params": 769162,
+      "epochs": 40,
+      "metrics": {
+        "test_acc": 92.16,
+        "test_err": 7.84,
+        "paper_err": 4.51
+      },
+      "mean": [
+        0.4917,
+        0.4823,
+        0.4467
+      ],
+      "std": [
+        0.2471,
+        0.2435,
+        0.2616
+      ],
+      "input_size": 32,
+      "source_checkpoint": "cifar10_densenet_bc_100_40ep_best_val.pt"
+    },
+    {
+      "id": "cifar10_resnet56",
+      "dataset": "cifar10",
+      "label": "ResNet-56 baseline",
+      "arch": "resnet56",
+      "kwargs": {
+        "num_classes": 10,
+        "in_channels": 3
+      },
+      "weights": "cifar10_resnet56.pt",
+      "params": 855770,
+      "epochs": 40,
+      "metrics": {
+        "test_acc": 91.37,
+        "test_err": 8.63,
+        "paper_err": 6.97
+      },
+      "mean": [
+        0.4917,
+        0.4823,
+        0.4467
+      ],
+      "std": [
+        0.2471,
+        0.2435,
+        0.2616
+      ],
+      "input_size": 32,
+      "source_checkpoint": "cifar10_resnet56_40ep_best_val.pt"
+    },
+    {
+      "id": "pneumonia_simple_cnn",
+      "dataset": "pneumonia",
+      "label": "Simple CNN baseline",
+      "arch": "simple_cnn",
+      "kwargs": {
+        "in_channels": 1,
+        "num_classes": 2
+      },
+      "weights": "pneumonia_simple_cnn.pt",
+      "params": 234034,
+      "epochs": 30,
+      "metrics": {
+        "auc": 0.9674,
+        "sensitivity": 0.9769,
+        "specificity": 0.7778,
+        "accuracy": 0.9022
+      },
+      "mean": [
+        0.5717
+      ],
+      "std": [
+        0.1741
+      ],
+      "input_size": 64,
+      "threshold": 0.8204,
+      "temperature": 1.1241,
+      "source_checkpoint": "pneumonia_simple_cnn_64_30ep_best_val.pt"
+    },
+    {
+      "id": "pneumonia_custom_densenet",
+      "dataset": "pneumonia",
+      "label": "DenseNet-BC (k=12), ours, from scratch",
+      "arch": "densenet",
+      "kwargs": {
+        "growth_rate": 12,
+        "block_config": [
+          6,
+          6,
+          6
+        ],
+        "num_init_features": 24,
+        "bottleneck": true,
+        "theta": 0.5,
+        "in_channels": 1,
+        "num_classes": 2,
+        "small_input": true
+      },
+      "weights": "pneumonia_custom_densenet.pt",
+      "params": 174626,
+      "epochs": 30,
+      "metrics": {
+        "auc": 0.9345,
+        "sensitivity": 0.9667,
+        "specificity": 0.6368,
+        "accuracy": 0.8429
+      },
+      "mean": [
+        0.5717
+      ],
+      "std": [
+        0.1741
+      ],
+      "input_size": 64,
+      "threshold": 0.3728,
+      "temperature": 1.0893,
+      "source_checkpoint": "pneumonia_custom_densenet_64_30ep_best_val.pt"
+    },
+    {
+      "id": "pneumonia_pretrained_densenet121",
+      "dataset": "pneumonia",
+      "label": "DenseNet-121, ImageNet fine-tuned",
+      "arch": "tv_densenet121",
+      "kwargs": {
+        "num_classes": 2,
+        "in_channels": 1,
+        "resize_to_224": true
+      },
+      "weights": "pneumonia_pretrained_densenet121.pt",
+      "params": 6949634,
+      "epochs": 30,
+      "metrics": {
+        "auc": 0.9795,
+        "sensitivity": 0.9692,
+        "specificity": 0.859,
+        "accuracy": 0.9279
+      },
+      "mean": [
+        0.5717
+      ],
+      "std": [
+        0.1741
+      ],
+      "input_size": 64,
+      "threshold": 0.7852,
+      "temperature": 1.4059,
+      "source_checkpoint": "pneumonia_pretrained_densenet121_64_30ep_best_val.pt"
+    }
+  ]
+}

@@ -1,0 +1,242 @@
+[
+  {
+    "file": "airplane_06306.png",
+    "label": 0,
+    "label_name": "airplane",
+    "index": 6306
+  },
+  {
+    "file": "airplane_06812.png",
+    "label": 0,
+    "label_name": "airplane",
+    "index": 6812
+  },
+  {
+    "file": "airplane_09031.png",
+    "label": 0,
+    "label_name": "airplane",
+    "index": 9031
+  },
+  {
+    "file": "airplane_09512.png",
+    "label": 0,
+    "label_name": "airplane",
+    "index": 9512
+  },
+  {
+    "file": "automobile_00677.png",
+    "label": 1,
+    "label_name": "automobile",
+    "index": 677
+  },
+  {
+    "file": "automobile_02308.png",
+    "label": 1,
+    "label_name": "automobile",
+    "index": 2308
+  },
+  {
+    "file": "automobile_02986.png",
+    "label": 1,
+    "label_name": "automobile",
+    "index": 2986
+  },
+  {
+    "file": "automobile_03077.png",
+    "label": 1,
+    "label_name": "automobile",
+    "index": 3077
+  },
+  {
+    "file": "bird_01348.png",
+    "label": 2,
+    "label_name": "bird",
+    "index": 1348
+  },
+  {
+    "file": "bird_04801.png",
+    "label": 2,
+    "label_name": "bird",
+    "index": 4801
+  },
+  {
+    "file": "bird_07875.png",
+    "label": 2,
+    "label_name": "bird",
+    "index": 7875
+  },
+  {
+    "file": "bird_08062.png",
+    "label": 2,
+    "label_name": "bird",
+    "index": 8062
+  },
+  {
+    "file": "cat_02832.png",
+    "label": 3,
+    "label_name": "cat",
+    "index": 2832
+  },
+  {
+    "file": "cat_03065.png",
+    "label": 3,
+    "label_name": "cat",
+    "index": 3065
+  },
+  {
+    "file": "cat_03479.png",
+    "label": 3,
+    "label_name": "cat",
+    "index": 3479
+  },
+  {
+    "file": "cat_07214.png",
+    "label": 3,
+    "label_name": "cat",
+    "index": 7214
+  },
+  {
+    "file": "deer_04645.png",
+    "label": 4,
+    "label_name": "deer",
+    "index": 4645
+  },
+  {
+    "file": "deer_04957.png",
+    "label": 4,
+    "label_name": "deer",
+    "index": 4957
+  },
+  {
+    "file": "deer_05407.png",
+    "label": 4,
+    "label_name": "deer",
+    "index": 5407
+  },
+  {
+    "file": "deer_05670.png",
+    "label": 4,
+    "label_name": "deer",
+    "index": 5670
+  },
+  {
+    "file": "dog_03466.png",
+    "label": 5,
+    "label_name": "dog",
+    "index": 3466
+  },
+  {
+    "file": "dog_06183.png",
+    "label": 5,
+    "label_name": "dog",
+    "index": 6183
+  },
+  {
+    "file": "dog_06929.png",
+    "label": 5,
+    "label_name": "dog",
+    "index": 6929
+  },
+  {
+    "file": "dog_07779.png",
+    "label": 5,
+    "label_name": "dog",
+    "index": 7779
+  },
+  {
+    "file": "frog_01421.png",
+    "label": 6,
+    "label_name": "frog",
+    "index": 1421
+  },
+  {
+    "file": "frog_06103.png",
+    "label": 6,
+    "label_name": "frog",
+    "index": 6103
+  },
+  {
+    "file": "frog_08533.png",
+    "label": 6,
+    "label_name": "frog",
+    "index": 8533
+  },
+  {
+    "file": "frog_08604.png",
+    "label": 6,
+    "label_name": "frog",
+    "index": 8604
+  },
+  {
+    "file": "horse_00386.png",
+    "label": 7,
+    "label_name": "horse",
+    "index": 386
+  },
+  {
+    "file": "horse_01470.png",
+    "label": 7,
+    "label_name": "horse",
+    "index": 1470
+  },
+  {
+    "file": "horse_05162.png",
+    "label": 7,
+    "label_name": "horse",
+    "index": 5162
+  },
+  {
+    "file": "horse_09710.png",
+    "label": 7,
+    "label_name": "horse",
+    "index": 9710
+  },
+  {
+    "file": "ship_04260.png",
+    "label": 8,
+    "label_name": "ship",
+    "index": 4260
+  },
+  {
+    "file": "ship_05140.png",
+    "label": 8,
+    "label_name": "ship",
+    "index": 5140
+  },
+  {
+    "file": "ship_06453.png",
+    "label": 8,
+    "label_name": "ship",
+    "index": 6453
+  },
+  {
+    "file": "ship_08311.png",
+    "label": 8,
+    "label_name": "ship",
+    "index": 8311
+  },
+  {
+    "file": "truck_00133.png",
+    "label": 9,
+    "label_name": "truck",
+    "index": 133
+  },
+  {
+    "file": "truck_00921.png",
+    "label": 9,
+    "label_name": "truck",
+    "index": 921
+  },
+  {
+    "file": "truck_02433.png",
+    "label": 9,
+    "label_name": "truck",
+    "index": 2433
+  },
+  {
+    "file": "truck_09871.png",
+    "label": 9,
+    "label_name": "truck",
+    "index": 9871
+  }
+]

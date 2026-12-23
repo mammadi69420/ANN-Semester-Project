@@ -1,0 +1,4 @@
+model,params,epochs,auc,calibrated_threshold,sensitivity,specificity,accuracy,f1,sensitivity_at_0.5,specificity_at_0.5,accuracy_at_0.5,ece_uncal,ece_cal,temperature,size,experiment
+simple_cnn,234034,30,0.9674,0.8204,0.9769,0.7778,0.9022,0.9259,0.9897,0.6026,0.8446,0.0965,0.0897,1.1241,64,pneumonia_simple_cnn_64_30ep
+custom_densenet,174626,30,0.9345,0.3728,0.9667,0.6368,0.8429,0.885,0.941,0.7308,0.8622,0.0188,0.0124,1.0893,64,pneumonia_custom_densenet_64_30ep
+pretrained_densenet121,6949634,30,0.9795,0.7852,0.9692,0.859,0.9279,0.9438,0.9897,0.812,0.9231,0.0548,0.0504,1.4059,64,pneumonia_pretrained_densenet121_64_30ep

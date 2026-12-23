@@ -45,6 +45,9 @@ from src.train.engine import train_model, set_seed, get_device, evaluate
 from src.eval.calibration import calibrate_threshold_for_sensitivity
 
 
+ALL_FACTORS = ["growth_rate", "bottleneck", "compression", "resolution", "dropout", "threshold"]
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description="DenseNet Systematic Ablation Suite")
     parser.add_argument("--config", type=str, default="configs/baseline.yaml", help="Path to baseline yaml")
@@ -52,13 +55,15 @@ def parse_args():
         "--factor",
         type=str,
         default="all",
-        choices=["growth_rate", "bottleneck", "compression", "resolution", "dropout", "threshold", "all"],
-        help="Ablation factor to evaluate",
+        help="Ablation factor(s) to evaluate: 'all', one name, or a comma-separated list of "
+             + ", ".join(ALL_FACTORS) + ". Listing the CIFAR-10 factors together trains the shared "
+             "baseline only once.",
     )
     parser.add_argument("--smoke", action="store_true", help="Run in smoke mode (tiny subset, 1-2 epochs)")
     parser.add_argument("--epochs", type=int, default=None, help="Override reduced_epochs from config")
     parser.add_argument("--results-dir", type=str, default="results", help="Directory to save CSV and plots")
     parser.add_argument("--checkpoint-dir", type=str, default="checkpoints", help="Directory for model weights")
+    parser.add_argument("--num-workers", type=int, default=0, help="DataLoader workers for the train split (default 0)")
     return parser.parse_args()
 
 
@@ -67,11 +72,18 @@ def load_config(path: str) -> Dict[str, Any]:
         return yaml.safe_load(f)
 
 
+# (growth_rate, bottleneck, theta, drop_rate, epochs, seed, smoke) -> finished result row
+_CIFAR_TRIAL_CACHE: Dict[Any, Dict[str, Any]] = {}
+
+
 def build_cifar_model(growth_rate=12, bottleneck=True, theta=0.5, drop_rate=0.0) -> DenseNet:
     # DenseNet-BC L=40: (40 - 4)/6 = 6 layers per block if bottleneck=True
     # If bottleneck=False: (40 - 4)/3 = 12 layers per block
     num_layers = 6 if bottleneck else 12
-    init_features = 2 * growth_rate if bottleneck and theta < 1.0 else 16
+    # One-factor-at-a-time: the stem width follows the bottleneck setting only (2k with
+    # bottleneck, 16 without, as in the paper). It must NOT also switch with theta, otherwise
+    # the compression ablation would silently change two things at once.
+    init_features = 2 * growth_rate if bottleneck else 16
     return DenseNet(
         growth_rate=growth_rate,
         block_config=(num_layers, num_layers, num_layers),
@@ -98,9 +110,24 @@ def run_cifar_ablation_trial(
     device: torch.device = torch.device("cpu"),
     results_dir: str = "results",
     checkpoint_dir: str = "checkpoints",
+    num_workers: int = 0,
 ) -> Dict[str, Any]:
+    # The fixed baseline (k=12, bottleneck on, theta=0.5, p=0.0) is one arm of four different
+    # factors. With the same seed and split it is the same experiment, so it is trained once
+    # and its row is reused under each factor's label.
+    config_key = (growth_rate, bottleneck, theta, drop_rate, epochs, seed, smoke)
+    if config_key in _CIFAR_TRIAL_CACHE:
+        cached = dict(_CIFAR_TRIAL_CACHE[config_key])
+        print(f"[Ablations] {factor_name}={val_name} is the fixed baseline already trained "
+              f"as {cached['factor']}={cached['value']}; reusing that run.")
+        cached["factor"] = factor_name
+        cached["value"] = str(val_name)
+        return cached
+
     set_seed(seed)
-    train_loader, val_loader, test_loader, _ = get_cifar10_dataloaders(smoke=smoke, seed=seed)
+    train_loader, val_loader, test_loader, _ = get_cifar10_dataloaders(
+        smoke=smoke, seed=seed, num_workers=num_workers
+    )
 
     model = build_cifar_model(
         growth_rate=growth_rate,
@@ -136,7 +163,7 @@ def run_cifar_ablation_trial(
     val_res = evaluate(trained_model, val_loader, criterion, device)
     test_res = evaluate(trained_model, test_loader, criterion, device)
 
-    return {
+    row = {
         "factor": factor_name,
         "value": str(val_name),
         "dataset": "CIFAR-10",
@@ -147,6 +174,8 @@ def run_cifar_ablation_trial(
         "seed": seed,
         "train_time": round(elapsed, 1),
     }
+    _CIFAR_TRIAL_CACHE[config_key] = dict(row)
+    return row
 
 
 def run_resolution_ablation_trial(
@@ -157,11 +186,13 @@ def run_resolution_ablation_trial(
     device: torch.device,
     results_dir: str,
     checkpoint_dir: str,
+    num_workers: int = 0,
 ) -> Dict[str, Any]:
     set_seed(seed)
     train_loader, val_loader, test_loader, meta = get_pneumonia_dataloaders(
         size=size,
         smoke=smoke,
+        num_workers=num_workers,
     )
 
     model = DenseNet(
@@ -250,80 +281,92 @@ def main():
     epochs = 2 if args.smoke else (args.epochs if args.epochs is not None else config["ablation"].get("reduced_epochs", 30))
     seed = config.get("seed", 42)
 
+    factors = ALL_FACTORS if args.factor == "all" else [f.strip() for f in args.factor.split(",") if f.strip()]
+    unknown = [f for f in factors if f not in ALL_FACTORS]
+    if unknown or not factors:
+        raise SystemExit(f"Unknown ablation factor(s) {unknown}; choose from {ALL_FACTORS} or 'all'.")
+
     rows: List[Dict[str, Any]] = []
 
     # -------------------------------------------------------------
     # 1. Growth Rate k in {8, 12, 24} (Mohammad Abdul Rehman)
     # -------------------------------------------------------------
-    if args.factor in ("all", "growth_rate"):
+    if "growth_rate" in factors:
         print("\n--- Running Ablation 1: Growth Rate k in {8, 12, 24} ---")
         for k in [8, 12, 24]:
             r = run_cifar_ablation_trial(
                 "growth_rate", k, growth_rate=k, bottleneck=True, theta=0.5, drop_rate=0.0,
                 epochs=epochs, seed=seed, smoke=args.smoke, device=device,
-                results_dir=args.results_dir, checkpoint_dir=args.checkpoint_dir
+                results_dir=args.results_dir, checkpoint_dir=args.checkpoint_dir,
+                num_workers=args.num_workers,
             )
             rows.append(r)
 
     # -------------------------------------------------------------
     # 2. Bottleneck On vs Off (Mohammad Abdul Rehman)
     # -------------------------------------------------------------
-    if args.factor in ("all", "bottleneck"):
+    if "bottleneck" in factors:
         print("\n--- Running Ablation 2: Bottleneck (DenseNet-BC vs DenseNet-C) ---")
         for b in [True, False]:
             val_str = "bottleneck_on" if b else "bottleneck_off"
             r = run_cifar_ablation_trial(
                 "bottleneck", val_str, growth_rate=12, bottleneck=b, theta=0.5, drop_rate=0.0,
                 epochs=epochs, seed=seed, smoke=args.smoke, device=device,
-                results_dir=args.results_dir, checkpoint_dir=args.checkpoint_dir
+                results_dir=args.results_dir, checkpoint_dir=args.checkpoint_dir,
+                num_workers=args.num_workers,
             )
             rows.append(r)
 
     # -------------------------------------------------------------
     # 3. Compression theta in {0.5, 1.0} (Muhammad Wajahat)
     # -------------------------------------------------------------
-    if args.factor in ("all", "compression"):
+    if "compression" in factors:
         print("\n--- Running Ablation 3: Compression Factor theta in {0.5, 1.0} ---")
         for th in [0.5, 1.0]:
             r = run_cifar_ablation_trial(
                 "compression", th, growth_rate=12, bottleneck=True, theta=th, drop_rate=0.0,
                 epochs=epochs, seed=seed, smoke=args.smoke, device=device,
-                results_dir=args.results_dir, checkpoint_dir=args.checkpoint_dir
+                results_dir=args.results_dir, checkpoint_dir=args.checkpoint_dir,
+                num_workers=args.num_workers,
             )
             rows.append(r)
 
     # -------------------------------------------------------------
     # 4. Input Resolution on PneumoniaMNIST: 28, 64, 128 (Muhammad Wajahat)
     # -------------------------------------------------------------
-    if args.factor in ("all", "resolution"):
+    if "resolution" in factors:
         print("\n--- Running Ablation 4: Resolution (28, 64, 128) on PneumoniaMNIST ---")
         for s in [28, 64, 128]:
             r = run_resolution_ablation_trial(
                 s, epochs=epochs, seed=seed, smoke=args.smoke, device=device,
-                results_dir=args.results_dir, checkpoint_dir=args.checkpoint_dir
+                results_dir=args.results_dir, checkpoint_dir=args.checkpoint_dir,
+                num_workers=args.num_workers,
             )
             rows.append(r)
 
     # -------------------------------------------------------------
     # 5. Dropout p in {0.0, 0.2} (Aiman Aslam)
     # -------------------------------------------------------------
-    if args.factor in ("all", "dropout"):
+    if "dropout" in factors:
         print("\n--- Running Ablation 5: Dropout Rate p in {0.0, 0.2} ---")
         for p in [0.0, 0.2]:
             r = run_cifar_ablation_trial(
                 "dropout", p, growth_rate=12, bottleneck=True, theta=0.5, drop_rate=p,
                 epochs=epochs, seed=seed, smoke=args.smoke, device=device,
-                results_dir=args.results_dir, checkpoint_dir=args.checkpoint_dir
+                results_dir=args.results_dir, checkpoint_dir=args.checkpoint_dir,
+                num_workers=args.num_workers,
             )
             rows.append(r)
 
     # -------------------------------------------------------------
     # 6. Clinical Threshold on PneumoniaMNIST: 0.50 vs Calibrated (Aiman Aslam)
     # -------------------------------------------------------------
-    if args.factor in ("all", "threshold"):
+    if "threshold" in factors:
         print("\n--- Running Ablation 6: Clinical Threshold (0.50 vs >=95% Sensitivity) ---")
         set_seed(seed)
-        p_train, p_val, p_test, p_meta = get_pneumonia_dataloaders(size=64, smoke=args.smoke)
+        p_train, p_val, p_test, p_meta = get_pneumonia_dataloaders(
+            size=64, smoke=args.smoke, num_workers=args.num_workers
+        )
         t_model = DenseNet(
             growth_rate=12, block_config=(6, 6, 6), num_init_features=24,
             bottleneck=True, theta=0.5, in_channels=1, num_classes=2, small_input=True,
@@ -359,6 +402,8 @@ def main():
                 "epochs": epochs,
                 "seed": seed,
                 "train_time": t_elapsed,
+                # Sensitivity alone hides the price of a lower threshold, so keep the other half.
+                "note": f"threshold {thr:.4f}; test specificity {te_res['specificity']:.4f}",
             })
 
     # Compile master DataFrame

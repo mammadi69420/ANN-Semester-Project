@@ -1,4 +1,15 @@
-factor,value,dataset,params,val_metric,test_metric,epochs,seed,train_time
-growth_rate,8,CIFAR-10,79850,7.81,7.81,2,42,15.9
-growth_rate,12,CIFAR-10,176122,7.81,7.81,2,42,15.0
-growth_rate,24,CIFAR-10,690346,7.81,7.81,2,42,28.4
+factor,value,dataset,params,val_metric,test_metric,epochs,seed,train_time,note
+growth_rate,8,CIFAR-10,79850,86.22,85.82,20,42,335.0,
+growth_rate,12,CIFAR-10,176122,88.16,87.69,20,42,386.3,
+growth_rate,24,CIFAR-10,690346,90.38,90.23,20,42,467.6,
+bottleneck,bottleneck_on,CIFAR-10,176122,88.16,87.69,20,42,386.3,
+bottleneck,bottleneck_off,CIFAR-10,578090,89.68,89.49,20,42,588.6,
+compression,0.5,CIFAR-10,176122,88.16,87.69,20,42,386.3,
+compression,1.0,CIFAR-10,249946,89.04,89.06,20,42,397.0,
+resolution,28x28,PneumoniaMNIST,174626,0.9772,0.9508,20,42,49.4,
+resolution,64x64,PneumoniaMNIST,174626,0.9628,0.9272,20,42,107.5,
+resolution,128x128,PneumoniaMNIST,174626,0.9595,0.9229,20,42,441.0,
+dropout,0.0,CIFAR-10,176122,88.16,87.69,20,42,386.3,
+dropout,0.2,CIFAR-10,176122,86.18,85.69,20,42,407.9,
+threshold,default_0.50,PneumoniaMNIST,174626,0.8972,0.9179,20,42,107.8,threshold 0.5000; test specificity 0.6795
+threshold,calibrated_0.28,PneumoniaMNIST,174626,0.9537,0.9615,20,42,107.8,threshold 0.2777; test specificity 0.5385

@@ -1,0 +1,4 @@
+model,params,paper_params,epochs,test_acc,test_err,paper_err,gap_err,best_val_acc,train_minutes,experiment
+densenet40,1019722,1.0M,40,91.62,8.38,5.24,3.14,92.42,22.3,cifar10_densenet40_40ep
+densenet_bc_100,769162,0.8M,40,92.16,7.84,4.51,3.33,92.88,34.8,cifar10_densenet_bc_100_40ep
+resnet56,855770,0.85M,40,91.37,8.63,6.97,1.66,91.52,14.3,cifar10_resnet56_40ep

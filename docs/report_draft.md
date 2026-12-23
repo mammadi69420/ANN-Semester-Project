@@ -40,30 +40,36 @@ Layer 3:                                    [x0, x1, x2] ┴──► H3(...)
 ## 2. Reproduction on CIFAR-10+ (~1 Page)
 
 ### 2.1 Experimental Setup
-- **Splits & Zero-Leakage Normalization:** 45,000 train / 5,000 validation (`seed=42`) + 10,000 test; per-channel mean `[0.4914, 0.4822, 0.4465]` and std `[0.2470, 0.2435, 0.2616]` computed strictly on the 45k training split.
+- **Splits & Zero-Leakage Normalization:** 45,000 train / 5,000 validation (`seed=42`) + 10,000 test; per-channel mean `[0.4917, 0.4823, 0.4467]` and std `[0.2471, 0.2435, 0.2616]` computed strictly on the 45k training split (the commonly quoted `0.4914 / 0.4822 / 0.4465` are the statistics of all 50,000 training images, which would include our validation images; `tests/test_data.py` recomputes ours from the raw pixels).
 - **Augmentation (CIFAR-10+):** `RandomCrop(32, padding=4)` and `RandomHorizontalFlip(p=0.5)`.
-- **Optimization:** SGD with Nesterov momentum `0.9`, weight decay `1e-4`, batch size `64`, initial LR `0.1` decayed by `0.1` at 50% and 75% of epochs, mixed precision (`AMP`) on Colab T4.
+- **Optimization:** SGD with Nesterov momentum `0.9`, weight decay `1e-4`, batch size `64`, initial LR `0.1` decayed by `0.1` at 50% and 75% of epochs, mixed precision (`AMP`). Every run in this report was trained on one NVIDIA RTX 4060 Laptop GPU (8 GB) with seed 42.
 
 ### 2.2 Reproduction Results & Gap Analysis
 {{REPRODUCTION_TABLE}}
 
-*Note: Populate automatically via `python scripts/populate_report.py` after running `!python -m experiments.reproduce_cifar --model all --epochs 100` on Colab (see `results/reproduction_summary.csv` and `results/reproduction_comparison.png`).*
+{{REPRODUCTION_ANALYSIS}}
 
-**Gap Explanation:**
-1. **Epoch Budget (Colab Scale vs. 300 Epochs):** Huang et al. train for 300 epochs with MultiStepLR drops at epochs 150 and 225. At 100 epochs under free Colab T4 constraints, shorter late-stage annealing (`lr=0.01 -> 0.001`) accounts for a modest positive error gap relative to the paper's 5.24% / 4.51%.
-2. **Parameter Efficiency vs. ResNet-56:** `DenseNet-BC-100` (0.77M params) uses fewer parameters than `ResNet-56` (0.85M params) while preserving multi-scale early features without additive dilution.
+**Why a gap to the paper is expected.** Our protocol differs from the published one in four ways:
+1. **Schedule length.** The paper trains for 300 epochs with learning-rate drops at epochs 150 and 225. We keep the same shape (drops at 50% and 75%) but compress it into the epoch budget shown in the table, so the network spends far fewer epochs at each learning rate.
+2. **Training set and model selection.** The paper's final models are trained on all 50,000 training images and the error is read at the last epoch. We train on 45,000, hold out 5,000 for validation, and report the test error of the checkpoint with the best validation accuracy.
+3. **One run.** Each model was trained once (seed 42), so we have no estimate of run-to-run variance.
+4. **Reference for ResNet-56.** The 6.97% is from He et al. (2016), whose schedule (64k iterations at batch size 128) differs from both the DenseNet paper's and ours. Their CIFAR networks also use parameter-free zero-padding shortcuts where the width changes (853,018 parameters); our ResNet-56 uses a 1×1 convolution with batch normalisation at those two points, which adds 2,752 parameters (855,770 in total).
+
+The training curves of every run are in `results/cifar10_*_curves.png` and in the Streamlit app (page *CIFAR-10 reproduction*).
 
 ---
 
 ## 3. Extension: MedMNIST PneumoniaMNIST (~1 Page)
 
 ### 3.1 Dataset & Class Imbalance Strategy
-PneumoniaMNIST (Kermany et al., 2018; MedMNIST v2/v3) contains pediatric chest X-rays across 4,708 train / 524 validation / 624 test images ($64\times 64$ grayscale, train-only stats `mean=0.5719, std=0.1684`). The training split exhibits a `1 : 2.88` class imbalance (1,214 Normal vs. 3,494 Pneumonia). We use inverse-frequency class-weighted `CrossEntropyLoss` ($w_{\text{Normal}} \approx 1.94$, $w_{\text{Pneumonia}} \approx 0.67$) rather than oversampling so posterior calibration is not distorted.
+PneumoniaMNIST (Kermany et al., 2018; MedMNIST v2/v3) contains pediatric chest X-rays across 4,708 train / 524 validation / 624 test images ($64\times 64$ grayscale, train-only stats `mean=0.5717, std=0.1741`; each resolution in the ablation is normalised with the statistics of its own training split). The training split exhibits a `1 : 2.88` class imbalance (1,214 Normal vs. 3,494 Pneumonia). We use inverse-frequency class-weighted `CrossEntropyLoss` ($w_{\text{Normal}} \approx 1.94$, $w_{\text{Pneumonia}} \approx 0.67$) rather than oversampling so posterior calibration is not distorted.
 
 ### 3.2 Benchmark Comparison (`simple_cnn` vs. `custom_densenet` vs. `pretrained_densenet121`)
+All three models see the same $64\times 64$ images and share one recipe: SGD (momentum `0.9`, weight decay `1e-4`), learning rate `1e-3` with cosine annealing, batch size `64`, class-weighted cross-entropy. For each model the checkpoint with the best validation ROC-AUC is evaluated once on the test split. The pretrained DenseNet-121 upsamples the image to $224\times 224$ inside the model (as CheXNet does), and its first convolution is collapsed to one input channel by summing the ImageNet RGB filters.
+
 {{PNEUMONIA_TABLE}}
 
-*Note: Populate automatically via `python scripts/populate_report.py` after running `!python -m experiments.run_pneumonia --model all --size 64 --epochs 30` on Colab (`results/pneumonia_summary.csv`).*
+{{PNEUMONIA_ANALYSIS}}
 
 ---
 
@@ -78,20 +84,23 @@ Every ablation alters **one factor** from a fixed baseline (`DenseNet-BC-40`, $k
 5. **Dropout $p \in \{0.0, 0.2\}$** (regularization under augmentation)
 6. **Decision Threshold ($0.50$ vs. Calibrated $\ge 95\%$ Sensitivity on PneumoniaMNIST)**
 
+The stem width follows the paper's rule in every arm ($2k$ channels with a bottleneck, 16 without), the bottleneck-off arm keeps depth 40 by using 12 plain layers per block instead of 6 bottleneck pairs, and the shared baseline network is trained once and reused as the baseline arm of each CIFAR-10 factor.
+
 {{ABLATIONS_TABLE}}
 
+{{ABLATIONS_ANALYSIS}}
+
 ### 4.2 PyTorch Debugging & Sanity Checklist Verification
-1. **Initial Loss Check:** Observed untrained CIFAR-10 loss `2.3040` vs. theoretical $\ln(10) = 2.3026$ ($\Delta = 0.0014$).
-2. **Gradient Flow Check:** Verified `119 / 119` trainable tensors in `DenseNet-40` receive non-zero gradients (`0` dead layers).
-3. **Single-Batch Overfit:** Trained a 32-sample batch with Adam (`lr=0.005`) for 60 steps; loss dropped from `2.2887` to `0.0001` (`100%` acc), and `overfit_single_batch` restores initial weights afterwards so downstream sweeps stay uncontaminated.
-4. **LR Range Test:** Swept $10^{-6} \to 2.0$ (`suggested_lr = 6.03e-03`), confirming stable learning dynamics up to $\text{lr}=0.1$ with Nesterov momentum.
+Before any long run we execute three checks on a real mini-batch of 32 training images (`python scripts/run_sanity_report.py`, table in `results/sanity_checks.csv`). The same checks can be re-run live in the Streamlit app (page *Sanity checks*).
+
+{{SANITY_ANALYSIS}}
 
 ---
 
 ## 5. Error Analysis, Calibration & Model Internals (~0.5 Page)
-- **High-Sensitivity Clinical Thresholding:** On PneumoniaMNIST, missing pneumonia (False Negative) is clinically critical. Selecting threshold $\tau$ on the validation ROC curve to enforce $\text{Sensitivity} \ge 95\%$ increases recall at a controlled specificity trade-off (`results/*_tradeoff.png`).
-- **Post-Hoc Temperature Scaling:** Fitting scalar $T > 0$ via L-BFGS on validation logits softens overconfident predictions without altering accuracy, reducing Expected Calibration Error (`results/*_reliability.png`).
-- **Model Internals & Error Grids:** Misclassified sample grids (`results/*_misclassified.png`), confusion matrices (`results/*_cm.png`), Figure 5 feature-reuse heatmaps (`results/*_feature_reuse.png`), and Grad-CAM overlays (`results/*_gradcam.png`) verify that deeper layers reuse early features and focus on pulmonary opacities rather than border artifacts.
+- **High-sensitivity threshold.** On PneumoniaMNIST a missed pneumonia (false negative) costs more than a false alarm. We therefore choose the decision threshold $\tau$ on the validation split as the largest value that still gives sensitivity $\ge 95\%$, and apply it unchanged to the test split. Section 3.2 lists what that buys and costs for each model; the full sensitivity/specificity curve is in `results/*_tradeoff.png` and can be explored interactively in the Streamlit app.
+- {{CALIBRATION_ANALYSIS}}
+- **Figures for error analysis and internals.** Confusion matrices (`results/*_cm.png`), grids of misclassified test images (`results/*_misclassified.png`), the paper's Figure 5 feature-reuse heat map computed from our trained weights (`results/*_feature_reuse.png`), and Grad-CAM overlays (`results/*_gradcam.png`). The Streamlit app computes Grad-CAM and the feature-reuse map live for any test image.
 
 ---
 
@@ -105,11 +114,14 @@ Every ablation alters **one factor** from a fixed baseline (`DenseNet-BC-40`, $k
 | **Aiman Aslam** | Experiments Lead | `engine.py`, `sanity.py`, `lr_range_test.py`, `resnet_cifar.py`, `simple_cnn.py`, `pretrained.py`, `calibration.py`, `error_analysis.py`, `internals.py`, `gradio_demo.py` | Dropout $p$, Clinical threshold |
 
 ### 6.2 Limitations
-- **Activation VRAM:** Channel concatenation retains intermediate feature maps in memory unless `memory_efficient=True` gradient checkpointing is enabled.
-- **Colab Epoch Cap:** Free T4 runtime limits favor 100-epoch CIFAR-10 runs over full 300-epoch schedules for multi-model suites.
+- **Reduced schedules.** CIFAR-10 models are trained for a fraction of the paper's 300 epochs and ablation arms for fewer still. The comparison between arms is fair (same budget, seed and split), but absolute accuracies are below what the architectures can reach.
+- **One seed.** Every number comes from a single run. Small differences between models or ablation arms should not be read as effects.
+- **Small validation set for the clinical threshold.** The sensitivity threshold is chosen on 524 validation images, so the sensitivity it delivers on the test split is only approximately the 95% it was chosen for.
+- **Benchmark, not clinic.** PneumoniaMNIST is a downsampled public benchmark of paediatric chest X-rays. Nothing in this report is evidence of clinical performance.
+- **Memory.** Our dense block concatenates feature maps naively, so activation memory grows quadratically with depth inside a block; we did not implement the memory-efficient variant.
 
 ### 6.3 Generative AI Use Disclosure
-In compliance with CS-320 policy, we disclose in `AI_USE.md` that Antigravity assisted with initial PyTorch module scaffolding, unit test harnesses, type annotations, and documentation templates. All architecture equations, hand parameter derivations, experimental runs, and debugging logs were reviewed, verified, and executed by the team; no experimental metrics were fabricated.
+In compliance with CS-320 policy we disclose two uses of generative AI, both detailed in `AI_USE.md`. (1) Antigravity assisted with the initial PyTorch module scaffolding, unit-test harnesses, type annotations and documentation templates. (2) Claude Code (Anthropic) was used in a later session to review the experiment code, fix the defects recorded as the latest entries of the bug diary, build the Streamlit application, launch the training runs on our own GPU, and generate this report's tables and result paragraphs from the result files with `scripts/populate_report.py`. No metric was typed by hand or invented: every number in the tables above is read from a CSV written by an experiment script, and the team reviewed the code and results before submission.
 
 ---
 
@@ -117,6 +129,7 @@ In compliance with CS-320 policy, we disclose in `AI_USE.md` that Antigravity as
 1. **Missing `Subset` Import (`src/data/pneumonia.py`):** *Symptom:* `[Pneumonia Data] Note: Initializing synthetic data (name 'Subset' is not defined)` in smoke/Colab runs. *Cause:* `Subset` was used for slicing but omitted from `torch.utils.data` imports, triggering `except Exception:` fallback. *Fix:* Imported `Subset` explicitly in `src/data/pneumonia.py`.
 2. **Single-Batch Overfit Stagnation (`src/train/sanity.py`):** *Symptom:* Fixed SGD on an 8-sample batch stalled at loss `1.8492` after 60 steps. *Cause:* Small single-batch BatchNorm variance slowed vanilla SGD updates across dense concatenations. *Fix:* Switched `overfit_single_batch` to Adam (`lr=0.005`) and restored original weights afterwards.
 3. **Train-Only Normalization Leakage Guard (`src/data/cifar.py`):** *Symptom:* Computing normalization stats on all 50k CIFAR-10 images leaks the 5k validation split. *Cause:* Standard tutorials compute stats before `random_split`. *Fix:* Split 45k/5k first (`seed=42`) and compute pixel-weighted stats strictly on the 45k train subset.
+4. **Entries 4–9 (Pre-Training Review, Full Log in `docs/bug_diary.md`):** Fixed (4) confounded stem width in the compression ablation, (5) silent synthetic-data fallback outside `--smoke`, (6) `64×64` spatial collapse on pretrained DenseNet-121 via `224×224` internal upsampling, (7) missing CLI entrypoint in `lr_range_test.py`, (8) oversized `fan_out` linear init on `ResNet-56`, and (9) hard-coded 50k/28×28 normalization constants instead of split- and resolution-specific training statistics.
 
 ---
 

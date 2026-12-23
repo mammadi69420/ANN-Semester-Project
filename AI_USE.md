@@ -35,3 +35,25 @@ Each team member has rigorously reviewed, modified, and verified the components 
   - *Reviewed:* Checked Automatic Mixed Precision (AMP) `torch.autocast` and `GradScaler` stability, ensuring loss scaling and gradient unscaling behave correctly.
   - *Sanity Checks:* Validated the initial cross-entropy loss check $\approx \ln(C)$ and single-batch overfit test to guarantee optimization convergence.
   - *Modifications:* Tested checkpoint saving and resumability on Google Drive paths for long Colab runs, and threshold calibration for clinical sensitivity $\ge 95\%$.
+
+---
+
+## 3. Second AI-Assisted Session: Claude Code (16-17 December 2026)
+Before the final milestone, **Claude Code** (Anthropic's coding assistant) was used in one extended session on the team lead's laptop. This section lists what it did, so that the line between AI-written and student-written work is clear.
+
+**Written by the assistant in that session**
+- The Streamlit application: `app/streamlit_app.py`, `app/core/*`, `app/views/*`, `.streamlit/config.toml`.
+- New scripts: `scripts/export_demo_assets.py`, `scripts/run_sanity_report.py`, and a rewrite of `scripts/populate_report.py` so that the report's tables and result paragraphs are generated from the files in `results/`.
+- Fixes to existing modules, each recorded in `docs/bug_diary.md` (entries 4 to 9): the confounded compression ablation, the silent synthetic-data fallback, the 64x64 input to the pretrained DenseNet-121, the missing command-line entry point of the learning-rate range test, the classifier initialisation of the ResNet-56 baseline (`src/models/resnet_cifar.py`), and normalisation constants that were not the training-split statistics the report claimed (`src/data/cifar.py`, `src/data/pneumonia.py`).
+- Smaller changes to the experiment scripts: a `--num-workers` option, per-class accuracy and prediction files saved for error analysis, training the shared ablation baseline once instead of four times, and a comma-separated `--factor` list.
+- The result-dependent wording of `docs/final_report.md`, the README sections on the Streamlit app and results, and this section.
+
+**Run by the assistant in that session**
+- The training runs behind the committed result files, on the team lead's own NVIDIA RTX 4060 Laptop GPU, using the repository's experiment scripts and seeds. The logs, history CSVs and checkpoints of those runs are what the tables are computed from. No number was typed in by hand or adjusted.
+
+**Not done by the assistant**
+- No commits were made under any team member's identity (see `COMMIT_PLAN.md`).
+- The model definitions (`dense_layer.py`, `dense_block.py`, `transition.py`, `densenet.py`) and the hand parameter derivations were not changed in that session.
+
+**What the team still owes**
+Every member must read the changes that touch their modules, re-run at least one experiment of their own to confirm the committed numbers, and be able to explain the code in the viva. AI assistance does not transfer that responsibility.

@@ -12,8 +12,8 @@ Dataset Setup:
         * Validation: 524 samples (135 Normal, 389 Pneumonia).
         * Test: 624 samples (234 Normal, 390 Pneumonia).
     - Normalization:
-        * Computed STRICTLY on the 4,708 training split.
-        * Expected approx: mean = 0.5719, std = 0.1684.
+        * Computed STRICTLY on the 4,708 training split, separately for each resolution
+          (PNEUMONIA_TRAIN_STATS below). At 64x64: mean = 0.5717, std = 0.1741.
     - Class Imbalance Handling:
         * We compute positive class weight w_pos = N_neg / N_pos = 1214 / 3494 ≈ 0.347
           or inverse frequency weights for CrossEntropyLoss: w_class = [Total / (2 * N_c)].
@@ -35,6 +35,21 @@ try:
     from medmnist import PneumoniaMNIST
 except ImportError:
     PneumoniaMNIST = None
+
+# Mean and standard deviation of the 4,708 training images at each released resolution, exactly as
+# compute_pneumonia_train_stats(size) returns them. The mean barely moves with resolution, but the
+# standard deviation does: the 28x28 images are averaged down from larger ones, which removes pixel
+# contrast. tests/test_data.py recomputes these when the files are on disk.
+PNEUMONIA_TRAIN_STATS = {
+    28: (0.5719, 0.1684),
+    64: (0.5717, 0.1741),
+    128: (0.5717, 0.1762),
+}
+
+
+def stored_pneumonia_stats(size: int) -> Tuple[float, float]:
+    """Stored training-split statistics for `size`; the 64x64 values if that size is not stored."""
+    return PNEUMONIA_TRAIN_STATS.get(size, PNEUMONIA_TRAIN_STATS[64])
 
 
 class SyntheticPneumoniaDataset(Dataset):
@@ -69,11 +84,11 @@ class SyntheticPneumoniaDataset(Dataset):
 def compute_pneumonia_train_stats(size: int = 64, data_dir: str = "./data_cache") -> Tuple[float, float]:
     """
     Computes grayscale mean and standard deviation strictly on the 4,708 training images.
-    Expected: mean ≈ 0.5719, std ≈ 0.1684.
+    At 64x64: mean = 0.5717, std = 0.1741.
     """
     if PneumoniaMNIST is None:
-        print("[Pneumonia Data] medmnist package not available, using analytical default stats.")
-        return 0.5719, 0.1684
+        print("[Pneumonia Data] medmnist package not available, using the stored training-split stats.")
+        return stored_pneumonia_stats(size)
 
     try:
         raw_train = PneumoniaMNIST(split="train", download=True, size=size, root=data_dir)
@@ -84,8 +99,8 @@ def compute_pneumonia_train_stats(size: int = 64, data_dir: str = "./data_cache"
         print(f"[Pneumonia Data] Train Stats (size={size}) -> Mean: {mean:.4f}, Std: {std:.4f}")
         return round(mean, 4), round(std, 4)
     except Exception as e:
-        print(f"[Pneumonia Data] Download failed ({e}), falling back to standard expected stats.")
-        return 0.5719, 0.1684
+        print(f"[Pneumonia Data] Download failed ({e}), falling back to the stored training-split stats.")
+        return stored_pneumonia_stats(size)
 
 
 def get_pneumonia_class_weights(train_dataset) -> torch.Tensor:
@@ -130,18 +145,19 @@ def get_pneumonia_dataloaders(
         smoke: If True, uses tiny subset for fast execution on CPU.
         smoke_samples: Number of samples in smoke mode.
         num_workers: DataLoader worker count.
-        mean: Training set mean (default: 0.5719).
-        std: Training set std (default: 0.1684).
+        mean: Training set mean (default: the training-split value for `size`).
+        std: Training set std (default: the training-split value for `size`).
         use_sampler: If True, uses WeightedRandomSampler instead of class-weighted loss.
 
     Returns:
         (train_loader, val_loader, test_loader, metadata_dict)
     """
     if mean is None or std is None:
-        if compute_stats and not smoke:
+        # A resolution without stored statistics gets them computed from its own training split
+        if not smoke and (compute_stats or size not in PNEUMONIA_TRAIN_STATS):
             mean, std = compute_pneumonia_train_stats(size=size, data_dir=data_dir)
         else:
-            mean, std = 0.5719, 0.1684
+            mean, std = stored_pneumonia_stats(size)
 
     # Data Augmentation for training: slight random horizontal flip and rotation for chest X-rays
     train_transform = transforms.Compose([
@@ -182,6 +198,13 @@ def get_pneumonia_dataloaders(
             test_set = raw_test
 
     except Exception as e:
+        # Synthetic data is only acceptable for smoke tests. A real run must never train on it
+        # silently and then report the numbers as PneumoniaMNIST results.
+        if not smoke:
+            raise RuntimeError(
+                f"PneumoniaMNIST (size={size}) could not be loaded from '{data_dir}' ({e}). Refusing to "
+                "fall back to synthetic data outside --smoke mode."
+            ) from e
         print(f"[Pneumonia Data] Note: Initializing synthetic data ({e}).")
         train_set = SyntheticPneumoniaDataset(size=size, num_samples=smoke_samples if smoke else 500, split="train", transform=train_transform)
         val_set = SyntheticPneumoniaDataset(size=size, num_samples=min(64, smoke_samples), split="val", transform=eval_transform)
@@ -199,6 +222,7 @@ def get_pneumonia_dataloaders(
         sampler = WeightedRandomSampler(sample_weights, num_samples=len(sample_weights), replacement=True)
         shuffle = False
 
+    # Workers only for the augmented train split (see src/data/cifar.py for the rationale).
     train_loader = DataLoader(
         train_set,
         batch_size=batch_size,
@@ -206,23 +230,24 @@ def get_pneumonia_dataloaders(
         sampler=sampler,
         num_workers=num_workers,
         pin_memory=torch.cuda.is_available(),
+        persistent_workers=num_workers > 0,
     )
     val_loader = DataLoader(
         val_set,
         batch_size=batch_size,
         shuffle=False,
-        num_workers=num_workers,
+        num_workers=0,
         pin_memory=torch.cuda.is_available(),
     )
     test_loader = DataLoader(
         test_set,
         batch_size=batch_size,
         shuffle=False,
-        num_workers=num_workers,
+        num_workers=0,
         pin_memory=torch.cuda.is_available(),
     )
 
-    sample_batch, sample_targets = next(iter(train_loader))
+    sample_batch, sample_targets = next(iter(DataLoader(train_set, batch_size=batch_size, shuffle=False)))
     print(f"[Pneumonia Data] Batch Shape: {sample_batch.shape}, Dtype: {sample_batch.dtype}")
     print(f"[Pneumonia Data] Targets Shape: {sample_targets.shape}, Dtype: {sample_targets.dtype}")
     print(f"[Pneumonia Data] Splits -> Train: {len(train_set)}, Val: {len(val_set)}, Test: {len(test_set)}")
@@ -257,8 +282,8 @@ def plot_pneumonia_sample_grid(
     labels = labels[:num_images]
 
     # Un-normalize
-    mean_val = mean if mean is not None else 0.5719
-    std_val = std if std is not None else 0.1684
+    mean_val = mean if mean is not None else PNEUMONIA_TRAIN_STATS[64][0]
+    std_val = std if std is not None else PNEUMONIA_TRAIN_STATS[64][1]
     unnorm = images.cpu() * std_val + mean_val
     unnorm = torch.clamp(unnorm, 0.0, 1.0)
 

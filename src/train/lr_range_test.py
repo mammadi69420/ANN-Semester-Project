@@ -142,3 +142,57 @@ def run_lr_range_test(
     print(f"[LR Range Test] Plot saved to {save_path}")
 
     return lrs, losses, suggested_lr
+
+
+def main() -> None:
+    """
+    Command-line entry point:
+        python -m src.train.lr_range_test --dataset cifar10 --model densenet40
+    Writes results/lr_range_test.png and results/lr_range_test.csv (lr, smoothed loss).
+    """
+    import argparse
+    import csv
+
+    parser = argparse.ArgumentParser(description="Learning-rate range test (Smith, 2017)")
+    parser.add_argument("--dataset", choices=["cifar10"], default="cifar10")
+    parser.add_argument("--model", choices=["densenet40", "densenet_bc_100", "resnet56"], default="densenet40")
+    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--num-iter", type=int, default=100)
+    parser.add_argument("--min-lr", type=float, default=1e-6)
+    parser.add_argument("--max-lr", type=float, default=2.0)
+    parser.add_argument("--num-workers", type=int, default=0)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--smoke", action="store_true", help="Tiny subset, for a quick wiring check")
+    parser.add_argument("--save-dir", default="results")
+    args = parser.parse_args()
+
+    from src.data.cifar import get_cifar10_dataloaders
+    from src.models.densenet import densenet40_cifar, densenet_bc_100_cifar
+    from src.models.resnet_cifar import resnet56_cifar
+    from src.train.engine import set_seed
+
+    set_seed(args.seed)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    builders = {"densenet40": densenet40_cifar, "densenet_bc_100": densenet_bc_100_cifar, "resnet56": resnet56_cifar}
+    model = builders[args.model]().to(device)
+    train_loader, _, _, _ = get_cifar10_dataloaders(
+        batch_size=args.batch_size, smoke=args.smoke, num_workers=args.num_workers, seed=args.seed
+    )
+
+    os.makedirs(args.save_dir, exist_ok=True)
+    lrs, losses, suggested = run_lr_range_test(
+        model, train_loader, nn.CrossEntropyLoss(), device,
+        min_lr=args.min_lr, max_lr=args.max_lr, num_iter=args.num_iter,
+        save_path=os.path.join(args.save_dir, "lr_range_test.png"),
+    )
+    csv_path = os.path.join(args.save_dir, "lr_range_test.csv")
+    with open(csv_path, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["lr", "smoothed_loss", "model", "suggested_lr"])
+        for lr, loss in zip(lrs, losses):
+            writer.writerow([f"{lr:.8g}", f"{loss:.6f}", args.model, f"{suggested:.8g}"])
+    print(f"[LR Range Test] Curve saved to {csv_path}")
+
+
+if __name__ == "__main__":
+    main()

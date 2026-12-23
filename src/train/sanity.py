@@ -19,7 +19,7 @@ Performs 3 Critical Sanity Checks before any full-scale training run:
 
 import copy
 import math
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, List, Optional, Tuple
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -129,11 +129,13 @@ def overfit_single_batch(
     lr: float = 0.005,
     target_loss: float = 0.15,
     restore_weights: bool = True,
+    loss_history: Optional[List[float]] = None,
 ) -> Tuple[float, float, bool]:
     """
     Overfits a single batch of data to verify optimization capacity.
     Uses Adam with lr=0.005 (optimal for rapid single-batch convergence).
     Restores the model's initial weights afterwards by default so downstream checks stay clean.
+    If `loss_history` is given, the loss of every step is appended to it (for plotting).
     """
     was_training = model.training
     orig_state = copy.deepcopy(model.state_dict()) if restore_weights else None
@@ -163,6 +165,8 @@ def overfit_single_batch(
 
             if step == 0:
                 initial_loss = loss.item()
+            if loss_history is not None:
+                loss_history.append(loss.item())
 
         final_loss = loss.item()
         preds = torch.argmax(outputs, dim=1)

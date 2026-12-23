@@ -68,10 +68,22 @@ def parse_args():
     parser.add_argument("--resume", type=str, default=None, help="Checkpoint to resume from")
     parser.add_argument("--checkpoint-dir", type=str, default="checkpoints", help="Directory to save checkpoints")
     parser.add_argument("--results-dir", type=str, default="results", help="Directory to save results")
+    parser.add_argument("--num-workers", type=int, default=0, help="DataLoader workers for the train split (default 0)")
+    parser.add_argument(
+        "--no-upsample-pretrained",
+        action="store_true",
+        help="Feed the pretrained DenseNet-121 the raw input size instead of upsampling to 224x224",
+    )
     return parser.parse_args()
 
 
-def get_model(model_name: str, in_channels: int = 1, num_classes: int = 2, size: int = 64) -> nn.Module:
+def get_model(
+    model_name: str,
+    in_channels: int = 1,
+    num_classes: int = 2,
+    size: int = 64,
+    upsample_pretrained: bool = True,
+) -> nn.Module:
     if model_name == "simple_cnn":
         return SimpleCNN(in_channels=in_channels, num_classes=num_classes)
     elif model_name == "custom_densenet":
@@ -87,11 +99,16 @@ def get_model(model_name: str, in_channels: int = 1, num_classes: int = 2, size:
             small_input=True,
         )
     elif model_name == "pretrained_densenet121":
+        # CheXNet-style transfer: the ImageNet stem downsamples 4x before the first dense block,
+        # so a raw 64x64 X-ray would reach the last block as a 2x2 map. Bilinearly upsampling the
+        # same 64x64 image to 224x224 inside the model keeps the input information identical
+        # across the three benchmarked models while giving the pretrained filters the scale they
+        # were trained at (and a usable 7x7 Grad-CAM map).
         return get_pretrained_densenet121(
             num_classes=num_classes,
             in_channels=in_channels,
             pretrained=True,
-            resize_to_224=(size < 32),
+            resize_to_224=upsample_pretrained or (size < 32),
         )
     else:
         raise ValueError(f"Unknown model name: {model_name}")
@@ -104,7 +121,13 @@ def run_single_model(model_name: str, args, train_loader, val_loader, test_loade
 
     epochs = 2 if args.smoke else args.epochs
 
-    model = get_model(model_name, in_channels=1, num_classes=2, size=args.size).to(device)
+    model = get_model(
+        model_name,
+        in_channels=1,
+        num_classes=2,
+        size=args.size,
+        upsample_pretrained=not args.no_upsample_pretrained,
+    ).to(device)
     params = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f"[{model_name}] Parameters: {params:,}")
 
@@ -215,6 +238,20 @@ def run_single_model(model_name: str, args, train_loader, val_loader, test_loade
     print(f"  - At Default Threshold (0.50): Sensitivity={test_metrics_default['sensitivity']*100:.1f}%, Specificity={test_metrics_default['specificity']*100:.1f}%")
     print(f"  - At Calibrated Threshold ({chosen_thresh:.2f}): Sensitivity={test_metrics_cal['sensitivity']*100:.1f}%, Specificity={test_metrics_cal['specificity']*100:.1f}%")
 
+    # Persist raw validation/test probabilities so the threshold trade-off can be explored
+    # interactively (Streamlit demo) without re-running inference.
+    np.savez_compressed(
+        os.path.join(args.results_dir, f"{exp_name}_preds.npz"),
+        val_targets=val_targets_np,
+        val_probs=val_probs,
+        val_probs_cal=val_probs_cal,
+        test_targets=test_targets_np,
+        test_probs=test_probs,
+        test_probs_cal=test_probs_cal,
+        threshold=np.float64(chosen_thresh),
+        temperature=np.float64(optimal_temp),
+    )
+
     # Generate Calibration Figures
     cal_fig_path = os.path.join(args.results_dir, f"{exp_name}_reliability.png")
     plot_reliability_diagram(test_probs, test_probs_cal, test_targets_np, save_path=cal_fig_path)
@@ -272,9 +309,15 @@ def run_single_model(model_name: str, args, train_loader, val_loader, test_loade
         "sensitivity": round(test_metrics_cal["sensitivity"], 4),
         "specificity": round(test_metrics_cal["specificity"], 4),
         "accuracy": round(test_metrics_cal["accuracy"], 4),
+        "f1": round(test_metrics_cal["f1"], 4),
+        "sensitivity_at_0.5": round(test_metrics_default["sensitivity"], 4),
+        "specificity_at_0.5": round(test_metrics_default["specificity"], 4),
+        "accuracy_at_0.5": round(test_metrics_default["accuracy"], 4),
         "ece_uncal": round(ece_uncal, 4),
         "ece_cal": round(ece_cal, 4),
         "temperature": round(optimal_temp, 4),
+        "size": args.size,
+        "experiment": exp_name,
     }
 
 
@@ -287,6 +330,7 @@ def main():
         batch_size=args.batch_size,
         size=args.size,
         smoke=args.smoke,
+        num_workers=args.num_workers,
     )
 
     models_to_run = ["simple_cnn", "custom_densenet", "pretrained_densenet121"] if args.model == "all" else [args.model]
@@ -313,7 +357,9 @@ def main():
     summary_csv = os.path.join(args.results_dir, "pneumonia_summary.csv")
     fieldnames = [
         "model", "params", "epochs", "auc", "calibrated_threshold",
-        "sensitivity", "specificity", "accuracy", "ece_uncal", "ece_cal", "temperature",
+        "sensitivity", "specificity", "accuracy", "f1",
+        "sensitivity_at_0.5", "specificity_at_0.5", "accuracy_at_0.5",
+        "ece_uncal", "ece_cal", "temperature", "size", "experiment",
     ]
     merged_results = results
     if args.model != "all" and os.path.exists(summary_csv):

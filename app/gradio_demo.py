@@ -32,7 +32,8 @@ import gradio as gr
 
 from src.models.densenet import densenet40_cifar, DenseNet
 from src.models.pretrained import get_pretrained_densenet121
-from src.data.cifar import CIFAR10_CLASSES
+from src.data.cifar import CIFAR10_CLASSES, CIFAR10_TRAIN_MEAN, CIFAR10_TRAIN_STD
+from src.data.pneumonia import PNEUMONIA_TRAIN_STATS
 from src.eval.internals import generate_feature_reuse_heatmap, compute_gradcam
 
 # Global cached models
@@ -47,6 +48,41 @@ def _find_first_existing(candidates: List[str]) -> Optional[str]:
     return None
 
 
+def _best_checkpoint(prefix: str) -> Optional[str]:
+    """
+    Finds the weights to demo for an experiment prefix such as 'cifar10_densenet40' or
+    'pneumonia_custom_densenet_64'. Order of preference:
+      1. checkpoints/{prefix}_{N}ep_best_val.pt with the largest N (a full training run),
+      2. the slim weights exported for the Streamlit app (app/weights/, committed to the repo),
+      3. a smoke-test checkpoint.
+    """
+    import glob
+    import re
+
+    runs = []
+    for path in glob.glob(f"checkpoints/{prefix}_*ep_best_val.pt"):
+        match = re.search(r"_(\d+)ep_best_val\.pt$", path)
+        if match:
+            runs.append((int(match.group(1)), path))
+    if runs:
+        return max(runs)[1]
+
+    exported = os.path.join("app", "weights", re.sub(r"_\d+$", "", prefix) + ".pt")
+    if os.path.exists(exported):
+        return exported
+    return _find_first_existing([f"checkpoints/{prefix}_smoke_best_val.pt"])
+
+
+def _load_state(model: nn.Module, path: str) -> None:
+    """Loads either a training checkpoint (dict with 'model_state_dict') or exported weights."""
+    try:
+        ckpt = torch.load(path, map_location=_DEVICE, weights_only=False)
+    except TypeError:
+        ckpt = torch.load(path, map_location=_DEVICE)
+    state = ckpt["model_state_dict"] if isinstance(ckpt, dict) and "model_state_dict" in ckpt else ckpt
+    model.load_state_dict(state)
+
+
 def load_demo_models(
     cifar_checkpoint: Optional[str] = None,
     pneumonia_checkpoint: Optional[str] = None,
@@ -55,11 +91,7 @@ def load_demo_models(
     models = {}
 
     if cifar_checkpoint is None:
-        cifar_checkpoint = _find_first_existing([
-            "checkpoints/cifar10_densenet40_300ep_best_val.pt",
-            "checkpoints/cifar10_densenet40_100ep_best_val.pt",
-            "checkpoints/cifar10_densenet40_smoke_best_val.pt",
-        ])
+        cifar_checkpoint = _best_checkpoint("cifar10_densenet40")
 
     # 1. CIFAR-10 Model (DenseNet-40)
     cifar_model = densenet40_cifar(growth_rate=12, num_classes=10, in_channels=3).to(_DEVICE)
@@ -67,11 +99,7 @@ def load_demo_models(
     cifar_ckpt_label = "untrained (random init)"
     if cifar_checkpoint and os.path.exists(cifar_checkpoint):
         try:
-            try:
-                ckpt = torch.load(cifar_checkpoint, map_location=_DEVICE, weights_only=False)
-            except TypeError:
-                ckpt = torch.load(cifar_checkpoint, map_location=_DEVICE)
-            cifar_model.load_state_dict(ckpt["model_state_dict"])
+            _load_state(cifar_model, cifar_checkpoint)
             cifar_trained = True
             cifar_ckpt_label = os.path.basename(cifar_checkpoint)
             print(f"[Demo] Loaded trained CIFAR model from {cifar_checkpoint}")
@@ -82,20 +110,17 @@ def load_demo_models(
 
     # 2. Pneumonia Model (prefer pretrained DenseNet-121 if trained, else custom DenseNet-BC-64)
     if pneumonia_checkpoint is None:
-        pneumonia_checkpoint = _find_first_existing([
-            "checkpoints/pneumonia_pretrained_densenet121_64_50ep_best_val.pt",
-            "checkpoints/pneumonia_pretrained_densenet121_64_30ep_best_val.pt",
-            "checkpoints/pneumonia_pretrained_densenet121_64_25ep_best_val.pt",
-            "checkpoints/pneumonia_custom_densenet_64_50ep_best_val.pt",
-            "checkpoints/pneumonia_custom_densenet_64_30ep_best_val.pt",
-            "checkpoints/pneumonia_custom_densenet_64_25ep_best_val.pt",
-            "checkpoints/pneumonia_custom_densenet_64_smoke_best_val.pt",
-        ])
+        pneumonia_checkpoint = (
+            _best_checkpoint("pneumonia_pretrained_densenet121_64")
+            or _best_checkpoint("pneumonia_custom_densenet_64")
+        )
 
     use_densenet121 = bool(pneumonia_checkpoint and "pretrained_densenet121" in pneumonia_checkpoint)
     if use_densenet121:
+        # Must match training: run_pneumonia.py upsamples to 224x224 inside the model
+        # (CheXNet-style), so the demo has to do the same or the features shift.
         pneumonia_model = get_pretrained_densenet121(
-            num_classes=2, in_channels=1, pretrained=False, resize_to_224=False
+            num_classes=2, in_channels=1, pretrained=False, resize_to_224=True
         ).to(_DEVICE)
     else:
         pneumonia_model = DenseNet(
@@ -113,11 +138,7 @@ def load_demo_models(
     pneumonia_ckpt_label = "untrained (random init)"
     if pneumonia_checkpoint and os.path.exists(pneumonia_checkpoint):
         try:
-            try:
-                ckpt = torch.load(pneumonia_checkpoint, map_location=_DEVICE, weights_only=False)
-            except TypeError:
-                ckpt = torch.load(pneumonia_checkpoint, map_location=_DEVICE)
-            pneumonia_model.load_state_dict(ckpt["model_state_dict"])
+            _load_state(pneumonia_model, pneumonia_checkpoint)
             pneumonia_trained = True
             pneumonia_ckpt_label = os.path.basename(pneumonia_checkpoint)
             print(f"[Demo] Loaded trained Pneumonia model from {pneumonia_checkpoint}")
@@ -157,7 +178,7 @@ def predict(
         preprocess = transforms.Compose([
             transforms.Resize((32, 32)),
             transforms.ToTensor(),
-            transforms.Normalize(mean=[0.4914, 0.4822, 0.4465], std=[0.2470, 0.2435, 0.2616]),
+            transforms.Normalize(mean=CIFAR10_TRAIN_MEAN, std=CIFAR10_TRAIN_STD),
         ])
         input_tensor = preprocess(image.convert("RGB")).unsqueeze(0).to(_DEVICE)
 
@@ -176,7 +197,7 @@ def predict(
             transforms.Grayscale(num_output_channels=1),
             transforms.Resize((64, 64)),
             transforms.ToTensor(),
-            transforms.Normalize(mean=[0.5719], std=[0.1684]),
+            transforms.Normalize(mean=[PNEUMONIA_TRAIN_STATS[64][0]], std=[PNEUMONIA_TRAIN_STATS[64][1]]),
         ])
         input_tensor = preprocess(image).unsqueeze(0).to(_DEVICE)
 

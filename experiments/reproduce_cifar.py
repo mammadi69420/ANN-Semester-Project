@@ -61,6 +61,7 @@ def parse_args():
     parser.add_argument("--resume", type=str, default=None, help="Path to checkpoint to resume from")
     parser.add_argument("--checkpoint-dir", type=str, default="checkpoints", help="Directory to save checkpoints")
     parser.add_argument("--results-dir", type=str, default="results", help="Directory to save logs and plots")
+    parser.add_argument("--num-workers", type=int, default=0, help="DataLoader workers for the train split (default 0)")
     return parser.parse_args()
 
 
@@ -154,12 +155,24 @@ def run_experiment(model_name: str, args, train_loader, val_loader, test_loader,
             save_path=os.path.join(args.results_dir, f"{exp_name}_feature_reuse.png"),
         )
 
+    # Per-class test accuracy table (error analysis: which categories the model confuses)
+    per_class_path = os.path.join(args.results_dir, f"{exp_name}_per_class.csv")
+    with open(per_class_path, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["class", "test_acc"])
+        for cname, acc in misclass["per_class_acc"].items():
+            writer.writerow([cname, round(acc * 100.0, 2)])
+    print(f"[{model_name}] Per-class accuracy saved to {per_class_path}")
+
     return {
         "model": model_name,
         "params": param_count,
         "test_acc": test_acc,
         "test_err": test_err,
         "history": history,
+        "experiment": exp_name,
+        "best_val_acc": float(history["val_acc"].max()) * 100.0,
+        "train_minutes": float(history["time_sec"].sum()) / 60.0,
     }
 
 
@@ -172,6 +185,7 @@ def main():
         batch_size=args.batch_size,
         seed=args.seed,
         smoke=args.smoke,
+        num_workers=args.num_workers,
     )
 
     models_to_run = ["densenet40", "densenet_bc_100", "resnet56"] if args.model == "all" else [args.model]
@@ -211,6 +225,9 @@ def main():
             "test_err": round(r["test_err"], 4),
             "paper_err": paper_err,
             "gap_err": round(gap, 4),
+            "best_val_acc": round(r["best_val_acc"], 4),
+            "train_minutes": round(r["train_minutes"], 1),
+            "experiment": r["experiment"],
         })
     print("=" * 86)
 
@@ -222,7 +239,10 @@ def main():
         )
 
     csv_path = os.path.join(args.results_dir, "reproduction_summary.csv")
-    fieldnames = ["model", "params", "paper_params", "epochs", "test_acc", "test_err", "paper_err", "gap_err"]
+    fieldnames = [
+        "model", "params", "paper_params", "epochs", "test_acc", "test_err", "paper_err", "gap_err",
+        "best_val_acc", "train_minutes", "experiment",
+    ]
     merged_rows = csv_rows
     if args.model != "all" and os.path.exists(csv_path):
         try:
@@ -248,13 +268,14 @@ def main():
     x = list(range(len(models)))
     width = 0.35
 
-    bars1 = ax.bar([i - width / 2 for i in x], yours, width, label=f"Ours ({epochs_ran} ep)", color="#2b6cb0")
+    bars1 = ax.bar([i - width / 2 for i in x], yours, width, label="Ours (reduced schedule)", color="#2b6cb0")
     bars2 = ax.bar([i + width / 2 for i in x], papers, width, label="Paper (300 ep, CVPR 2017)", color="#ed8936")
 
     ax.set_ylabel("Top-1 Test Error (%)")
     ax.set_title("CIFAR-10+ Reproduction: Ours vs. DenseNet Paper")
     ax.set_xticks(x)
-    ax.set_xticklabels(models)
+    # Each model may have been trained with its own epoch budget, so show it per bar group
+    ax.set_xticklabels([f"{row['model']}\n({row['epochs']} ep)" for row in merged_rows])
     ax.legend()
     ax.grid(axis="y", linestyle="--", alpha=0.4)
 

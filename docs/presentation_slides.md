@@ -21,28 +21,28 @@
 ## Slide 4: Datasets & PyTorch Debugging Checklist (1:30) — *Wajahat*
 - **CIFAR-10+:** 45k / 5k / 10k split (`seed=42`), train-only normalization stats, crop+flip augmentation.
 - **PneumoniaMNIST:** 4,708 / 524 / 624 ($64\times 64$ grayscale), `1:2.88` class imbalance $\to$ inverse-frequency class-weighted `CrossEntropyLoss`.
-- **Sanity & LR Checks:** Initial loss `2.3040` $\approx \ln(10)$, `119/119` non-zero gradients, 1-batch overfit `0.0001`, LR range test (`1e-6` to `2.0`).
+- **Sanity & LR Checks:** Initial loss `2.2866` (`densenet40`) / `2.3091` (`densenet_bc_100`) $\approx \ln(10) = 2.3026$, `0/119` & `0/299` zero-grad tensors, 1-batch overfit `0.0001`, LR range test (`1e-6` to `2.0`, steepest descent at `1.27e-01`).
 
 ## Slide 5: CIFAR-10+ Reproduction Results (1:30) — *Mohammad*
-- Show `results/reproduction_summary.csv` & `results/reproduction_comparison.png`: DenseNet-40 vs. DenseNet-BC-100 vs. ResNet-56 alongside paper numbers (`5.24%`, `4.51%`, `6.97%`).
-- Discuss parameter efficiency (0.77M BC-100 vs. 0.85M ResNet-56) and epoch-budget gap analysis.
+- Show `results/reproduction_summary.csv` & `results/reproduction_comparison.png` (40 epochs, seed 42): `DenseNet-BC-100` (`7.84%` err, 0.77M params) < `DenseNet-40` (`8.38%` err, 1.02M) < `ResNet-56` (`8.63%` err, 0.86M), reproducing the paper's ranking (`4.51% < 5.24% < 6.97%`).
+- Discuss parameter efficiency (0.77M BC-100 vs. 0.86M ResNet-56) and why a gap to the 300-epoch paper schedule is expected.
 
 ## Slide 6: PneumoniaMNIST Transfer & Clinical Calibration (1:30) — *Aiman*
-- Show `results/pneumonia_summary.csv` & `results/pneumonia_comparison.png`: `SimpleCNN` vs. `Custom DenseNet-BC` vs. `Pretrained DenseNet-121`.
-- **Clinical Expert Module:** Validation-selected threshold for $\ge 95\%$ sensitivity (`*_tradeoff.png`) + post-hoc Temperature Scaling reducing ECE (`*_reliability.png`).
+- Show `results/pneumonia_summary.csv` & `results/pneumonia_comparison.png` (30 epochs, 64×64): `Pretrained DenseNet-121` (`0.9795` AUC, 96.9% sens / 85.9% spec at $\tau=0.785$), `SimpleCNN` (`0.9674` AUC), `Custom DenseNet-BC` (`0.9345` AUC).
+- **Clinical Expert Module:** Validation-selected threshold for $\ge 95\%$ sensitivity (`*_tradeoff.png`) + post-hoc Temperature Scaling reducing ECE for all 3 models (e.g., `0.0188 → 0.0124` on Custom DenseNet-BC; `*_reliability.png`).
 
 ## Slide 7: Systematic OFAT Ablations (1:30) — *Wajahat & Aiman*
-- Fixed baseline (`configs/baseline.yaml`, `seed=42`): Growth rate $k \in \{8,12,24\}$, Bottleneck on/off, Compression $\theta \in \{0.5,1.0\}$, Pneumonia resolution $\{28,64,128\}$, Dropout $\{0.0,0.2\}$, Clinical threshold.
+- Fixed baseline (`configs/baseline.yaml`, `seed=42`, 20 epochs): Growth rate $k \in \{8,12,24\}$ (`85.82% / 87.69% / 90.23%`), Bottleneck on/off (`87.69%` vs. `89.49%` at 3.28× params), Compression $\theta \in \{0.5,1.0\}$ (`87.69%` vs. `89.06%` at 1.42× params), Pneumonia resolution $\{28,64,128\}$ (`0.9508 / 0.9272 / 0.9229` AUC), Dropout $\{0.0,0.2\}$ (`87.69%` vs. `85.69%`), Clinical threshold (`91.79% → 96.15%` test sens).
 - Show `results/ablations.csv` and `results/ablation_*.png` key takeaways.
 
 ## Slide 8: Error Analysis, Model Internals & Bug Diary (1:00) — *Aiman*
 - Show confusion matrices, misclassified sample grids, Figure 5 feature-reuse heatmap, and Grad-CAM overlay on chest X-rays.
-- Highlight 3 real bugs solved (`Subset` import, single-batch Adam overfit, train-only normalization).
+- Highlight 9 real bugs solved in `docs/bug_diary.md` (`Subset` import, single-batch Adam overfit, train-only normalization split, confounded compression stem, synthetic fallback guard, pretrained 224×224 upsample, LR finder CLI, ResNet-56 classifier init, per-resolution stats).
 
 ---
 
 ## Live Demo Script (5 Minutes) — *All Members*
-1. Launch `python -m app.gradio_demo --share` (or Colab Section 10).
+1. Launch `streamlit run app/streamlit_app.py` (seven pages: live prediction, architecture explorer, results, ablations, sanity checks). Fallback: `python -m app.gradio_demo --share` (or Colab Section 10).
 2. **CIFAR-10 Tab:** Upload/select a test image, show top-5 probabilities and **Feature-Reuse Heatmap (Fig. 5)**.
 3. **PneumoniaMNIST Tab:** Upload chest X-ray, toggle **Clinical Sensitivity Threshold** slider from `0.50` to calibrated threshold, and switch internals view to **Grad-CAM Saliency Map** to highlight lung opacity focus.
 4. **Q&A Readiness:** See `docs/viva_prep.md` for live hyperparameter-change walkthroughs.

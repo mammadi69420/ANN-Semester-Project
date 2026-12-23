@@ -1,0 +1,146 @@
+[
+  {
+    "file": "normal_00041.png",
+    "label": 0,
+    "label_name": "Normal",
+    "index": 41
+  },
+  {
+    "file": "normal_00123.png",
+    "label": 0,
+    "label_name": "Normal",
+    "index": 123
+  },
+  {
+    "file": "normal_00152.png",
+    "label": 0,
+    "label_name": "Normal",
+    "index": 152
+  },
+  {
+    "file": "normal_00164.png",
+    "label": 0,
+    "label_name": "Normal",
+    "index": 164
+  },
+  {
+    "file": "normal_00350.png",
+    "label": 0,
+    "label_name": "Normal",
+    "index": 350
+  },
+  {
+    "file": "normal_00372.png",
+    "label": 0,
+    "label_name": "Normal",
+    "index": 372
+  },
+  {
+    "file": "normal_00394.png",
+    "label": 0,
+    "label_name": "Normal",
+    "index": 394
+  },
+  {
+    "file": "normal_00470.png",
+    "label": 0,
+    "label_name": "Normal",
+    "index": 470
+  },
+  {
+    "file": "normal_00501.png",
+    "label": 0,
+    "label_name": "Normal",
+    "index": 501
+  },
+  {
+    "file": "normal_00529.png",
+    "label": 0,
+    "label_name": "Normal",
+    "index": 529
+  },
+  {
+    "file": "normal_00535.png",
+    "label": 0,
+    "label_name": "Normal",
+    "index": 535
+  },
+  {
+    "file": "normal_00553.png",
+    "label": 0,
+    "label_name": "Normal",
+    "index": 553
+  },
+  {
+    "file": "pneumonia_00169.png",
+    "label": 1,
+    "label_name": "Pneumonia",
+    "index": 169
+  },
+  {
+    "file": "pneumonia_00180.png",
+    "label": 1,
+    "label_name": "Pneumonia",
+    "index": 180
+  },
+  {
+    "file": "pneumonia_00279.png",
+    "label": 1,
+    "label_name": "Pneumonia",
+    "index": 279
+  },
+  {
+    "file": "pneumonia_00300.png",
+    "label": 1,
+    "label_name": "Pneumonia",
+    "index": 300
+  },
+  {
+    "file": "pneumonia_00316.png",
+    "label": 1,
+    "label_name": "Pneumonia",
+    "index": 316
+  },
+  {
+    "file": "pneumonia_00321.png",
+    "label": 1,
+    "label_name": "Pneumonia",
+    "index": 321
+  },
+  {
+    "file": "pneumonia_00343.png",
+    "label": 1,
+    "label_name": "Pneumonia",
+    "index": 343
+  },
+  {
+    "file": "pneumonia_00360.png",
+    "label": 1,
+    "label_name": "Pneumonia",
+    "index": 360
+  },
+  {
+    "file": "pneumonia_00439.png",
+    "label": 1,
+    "label_name": "Pneumonia",
+    "index": 439
+  },
+  {
+    "file": "pneumonia_00507.png",
+    "label": 1,
+    "label_name": "Pneumonia",
+    "index": 507
+  },
+  {
+    "file": "pneumonia_00603.png",
+    "label": 1,
+    "label_name": "Pneumonia",
+    "index": 603
+  },
+  {
+    "file": "pneumonia_00616.png",
+    "label": 1,
+    "label_name": "Pneumonia",
+    "index": 616
+  }
+]

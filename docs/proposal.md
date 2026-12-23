@@ -31,7 +31,7 @@ Our project evaluates DenseNet across two distinct computer vision domains:
 ### A. Reproduction Benchmark: CIFAR-10+ (Natural Images)
 - **Modality:** 60,000 $32 \times 32$ RGB images across 10 object classes (airplane, automobile, bird, cat, deer, dog, frog, horse, ship, truck).
 - **Split Protocol:** Deterministic 45,000 training, 5,000 validation, 10,000 testing (seed=42).
-- **Zero-Leakage Safeguard:** Normalization statistics ($\mu = [0.4914, 0.4822, 0.4465], \sigma = [0.2470, 0.2435, 0.2616]$) are computed **strictly on the 45k training partition**, ensuring zero test/val distribution contamination.
+- **Zero-Leakage Safeguard:** Normalization statistics ($\mu = [0.4917, 0.4823, 0.4467], \sigma = [0.2471, 0.2435, 0.2616]$) are computed **strictly on the 45k training partition**, ensuring zero test/val distribution contamination.
 - **Loading Status:** Verified loading in Google Colab T4 environment via `src/data/cifar.py`.
 
 ### B. Extension Benchmark: MedMNIST PneumoniaMNIST (Pediatric Radiography)
@@ -60,7 +60,7 @@ In compliance with CS-320 project guidelines, the workload is distributed across
 - **Week 8 (30 Oct) [M1-2]:** Architecture walkthrough, hand parameter count proofs, DataLoader tensor verification, overfit-one-batch sanity test, baseline training curves. *(Completed)*
 - **Week 9:** Mid-semester examinations. *(Completed)*
 - **Week 10 (13 Nov):** Full pre-flight code freeze, PyTorch checklist validation, bug diary curation, and reproduction pipeline readiness. *(Completed)*
-- **Week 11 (20 Nov) [M3]:** CIFAR-10+ key result reproduction (DenseNet-40 vs. ResNet-56) with paper comparison (`experiments/reproduce_cifar.py` -> `results/reproduction_summary.csv`, `results/reproduction_comparison.png`). *(Pipeline Ready — Run Colab 100/300ep for final numbers)*
-- **Week 13 (4 Dec) [M4]:** MedMNIST PneumoniaMNIST medical transfer benchmark, systematic OFAT ablations, and error analysis. *(Scheduled)*
-- **Week 15 (18 Dec) [M5]:** Final technical report, printed architecture one-pager, and demo rehearsal. *(Scheduled)*
-- **Weeks 16–17 (21 Dec – 1 Jan):** Interactive live demo, project presentation, and individual viva examinations. *(Scheduled)*
+- **Week 11 (20 Nov) [M3]:** CIFAR-10+ key result reproduced (`experiments/reproduce_cifar.py` -> `results/reproduction_summary.csv`, `results/reproduction_comparison.png`). *(Completed — 40 epochs on RTX 4060 GPU)*
+- **Week 13 (4 Dec) [M4]:** MedMNIST PneumoniaMNIST medical transfer benchmark, systematic OFAT ablations, and error analysis (`results/pneumonia_summary.csv`, `results/ablations.csv`). *(Completed)*
+- **Week 15 (18 Dec) [M5]:** Final technical report (`docs/final_report.md`), printed architecture one-pager (`docs/architecture_onepager_1page.pdf`), and demo verification. *(Completed)*
+- **Weeks 16–17 (21 Dec – 1 Jan):** Interactive live demo (`app/streamlit_app.py` / `app/gradio_demo.py`), project presentation, and individual viva examinations. *(Ready)*

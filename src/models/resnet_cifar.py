@@ -115,7 +115,11 @@ class ResNetCIFAR(nn.Module):
                 nn.init.constant_(m.weight, 1.0)
                 nn.init.constant_(m.bias, 0.0)
             elif isinstance(m, nn.Linear):
-                nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
+                # Small-variance head, the same as our DenseNet's classifier. He initialisation in
+                # fan_out mode gives std = sqrt(2/10) = 0.45 here: the first logits are then far
+                # from zero and the first loss is 7-19 instead of ln(10) = 2.30, which fails the
+                # initial-loss sanity check and would handicap this baseline against DenseNet.
+                nn.init.normal_(m.weight, mean=0.0, std=0.01)
                 if m.bias is not None:
                     nn.init.constant_(m.bias, 0.0)
 

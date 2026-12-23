@@ -1,0 +1,8 @@
+# The demo is pinned to a light theme: the chart palette is validated against a white
+# surface, and a light page projects better in a lecture room.
+[theme]
+base = "light"
+primaryColor = "#257de0"
+
+[browser]
+gatherUsageStats = false
